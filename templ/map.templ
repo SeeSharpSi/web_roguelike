@@ -12,6 +12,7 @@ type MapPlayer struct {
 	Name     string
 	Position game.Pos
 	IsViewer bool
+	Alive    bool
 	Number   int
 }
 
@@ -19,8 +20,10 @@ func wallColor(wallType string) string {
 	switch wallType {
 	case game.WallEmpty:
 		return "transparent"
-	case game.WallDoor, game.WallHiddenDoor:
+	case game.WallDoor:
 		return "#4AA6C8"
+	case game.WallHiddenDoor:
+		return "#8E7CD8"
 	case game.WallIndestructible:
 		return "#E8DEC3"
 	case game.WallDestructible:
@@ -28,6 +31,16 @@ func wallColor(wallType string) string {
 	default:
 		return "#E8DEC3"
 	}
+}
+
+func roomCellStyle(room *game.Room, charted bool) string {
+	if !charted || room == nil {
+		return ""
+	}
+	return "border-top-color: " + wallColor(room.NWall.Type) + ";" +
+		"border-right-color: " + wallColor(room.EWall.Type) + ";" +
+		"border-bottom-color: " + wallColor(room.SWall.Type) + ";" +
+		"border-left-color: " + wallColor(room.WWall.Type) + ";"
 }
 
 func roomCellClass(p game.Player, position game.Pos, charted bool) string {
@@ -82,7 +95,7 @@ func mapMarkerClass(player MapPlayer) string {
 
 func mapViewerAtPosition(players []MapPlayer, position game.Pos) (MapPlayer, int, bool) {
 	for index, player := range players {
-		if player.IsViewer && player.Position == position {
+		if player.Alive && player.IsViewer && player.Position == position {
 			return player, index, true
 		}
 	}
@@ -92,7 +105,7 @@ func mapViewerAtPosition(players []MapPlayer, position game.Pos) (MapPlayer, int
 func mapCrewIndexesAtPosition(players []MapPlayer, position game.Pos) []int {
 	indexes := make([]int, 0, len(players))
 	for index, player := range players {
-		if !player.IsViewer && player.Position == position {
+		if player.Alive && !player.IsViewer && player.Position == position {
 			indexes = append(indexes, index)
 		}
 	}
@@ -179,10 +192,7 @@ templ MapWithPlayers(m game.Map, p game.Player, players []MapPlayer) {
 								{{ charted := showAll || mapPositionCharted(m.Explored, currentPos) }}
 								<div
 									class={ roomCellClass(p, currentPos, charted) }
-									style={ "border-top-color: " + wallColor(room.NWall.Type) + ";" +
-										"border-right-color: " + wallColor(room.EWall.Type) + ";" +
-										"border-bottom-color: " + wallColor(room.SWall.Type) + ";" +
-										"border-left-color: " + wallColor(room.WWall.Type) + ";" }
+									style={ roomCellStyle(room, charted) }
 									data-x={ strconv.Itoa(x) }
 									data-y={ strconv.Itoa(y) }
 								>

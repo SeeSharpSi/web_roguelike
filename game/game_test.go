@@ -154,6 +154,7 @@ func TestGenerateMapWallQuotasAndConnectivity(t *testing.T) {
 			}
 		}
 		assertAllRoomsReachable(t, m, seed)
+		assertHasLegalMoveFromStart(t, m, seed)
 	}
 
 	// Strict support validation can remove valid quota candidates; maxima remain upper bounds.
@@ -456,25 +457,25 @@ func assertAllRoomsReachable(t *testing.T, m Map, seed mapSeedPair) {
 	for len(queue) > 0 {
 		pos := queue[0]
 		queue = queue[1:]
-		room := m.Rooms[pos]
-		neighbors := []struct {
-			pos  Pos
-			wall Wall
+		moves := m.GetPossibleMoves(pos)
+		directions := []struct {
+			target Pos
+			option MoveOption
 		}{
-			{Pos{X: pos.X + 1, Y: pos.Y}, room.EWall},
-			{Pos{X: pos.X - 1, Y: pos.Y}, room.WWall},
-			{Pos{X: pos.X, Y: pos.Y + 1}, room.NWall},
-			{Pos{X: pos.X, Y: pos.Y - 1}, room.SWall},
+			{Pos{X: pos.X, Y: pos.Y + 1}, moves.North},
+			{Pos{X: pos.X, Y: pos.Y - 1}, moves.South},
+			{Pos{X: pos.X + 1, Y: pos.Y}, moves.East},
+			{Pos{X: pos.X - 1, Y: pos.Y}, moves.West},
 		}
-		for _, neighbor := range neighbors {
-			if !isPassage(neighbor.wall.Type) || visited[neighbor.pos] {
+		for _, direction := range directions {
+			if !direction.option.Possible || visited[direction.target] {
 				continue
 			}
-			if _, exists := m.Rooms[neighbor.pos]; !exists {
+			if _, exists := m.Rooms[direction.target]; !exists {
 				continue
 			}
-			visited[neighbor.pos] = true
-			queue = append(queue, neighbor.pos)
+			visited[direction.target] = true
+			queue = append(queue, direction.target)
 		}
 	}
 
@@ -483,6 +484,10 @@ func assertAllRoomsReachable(t *testing.T, m Map, seed mapSeedPair) {
 	}
 }
 
-func isPassage(wallType WallType) bool {
-	return wallType == WallEmpty || wallType == WallDoor || wallType == WallDestructible
+func assertHasLegalMoveFromStart(t *testing.T, m Map, seed mapSeedPair) {
+	t.Helper()
+	moves := m.GetPossibleMoves(m.StartPos)
+	if !moves.North.Possible && !moves.South.Possible && !moves.East.Possible && !moves.West.Possible {
+		t.Fatalf("seed (%d, %d): no legal move from start %+v", seed.state1, seed.state2, m.StartPos)
+	}
 }

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"seesharpsi/web_roguelike/match"
 	"seesharpsi/web_roguelike/session"
@@ -16,9 +18,17 @@ import (
 
 const maxFormBody = 16 << 10
 
+// MaxEventStreamsPerSession bounds concurrent SSE streams for one session.
+const MaxEventStreamsPerSession = 8
+
 type Handler struct {
-	Manager *session.Manager
-	Matches *match.Registry
+	Manager           *session.Manager
+	Matches           *match.Registry
+	HeartbeatInterval time.Duration
+	ShutdownCtx       context.Context
+
+	streamsMu     sync.Mutex
+	activeStreams map[string]int
 }
 
 type renderable interface {
@@ -76,12 +86,12 @@ func (h *Handler) Map(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) CreateRoom(w http.ResponseWriter, r *http.Request) {
-	sess, ok := h.getSession(w, r)
-	if !ok {
-		return
-	}
 	if err := parseForm(w, r); err != nil {
 		h.render(w, r, formErrorStatus(err), templ.Index("", "", formErrorMessage(err)))
+		return
+	}
+	sess, ok := h.getSession(w, r)
+	if !ok {
 		return
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
@@ -94,12 +104,12 @@ func (h *Handler) CreateRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) JoinRoom(w http.ResponseWriter, r *http.Request) {
-	sess, ok := h.getSession(w, r)
-	if !ok {
-		return
-	}
 	if err := parseForm(w, r); err != nil {
 		h.render(w, r, formErrorStatus(err), templ.Index(r.FormValue("username"), r.FormValue("code"), formErrorMessage(err)))
+		return
+	}
+	sess, ok := h.getSession(w, r)
+	if !ok {
 		return
 	}
 	code := match.NormalizeCode(r.FormValue("code"))
@@ -113,13 +123,13 @@ func (h *Handler) JoinRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) JoinRoomByCode(w http.ResponseWriter, r *http.Request) {
-	sess, ok := h.getSession(w, r)
-	if !ok {
-		return
-	}
 	code := match.NormalizeCode(r.PathValue("code"))
 	if err := parseForm(w, r); err != nil {
 		h.render(w, r, formErrorStatus(err), templ.JoinRoomPage(code, r.FormValue("username"), formErrorMessage(err)))
+		return
+	}
+	sess, ok := h.getSession(w, r)
+	if !ok {
 		return
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
@@ -142,8 +152,10 @@ func (h *Handler) Room(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, match.ErrNotMember):
 			h.render(w, r, http.StatusOK, templ.JoinRoomPage(code, "", ""))
-		case errors.Is(err, match.ErrRoomNotFound), errors.Is(err, match.ErrClosed):
+		case errors.Is(err, match.ErrRoomNotFound):
 			h.render(w, r, http.StatusNotFound, templ.MissingRoomPage(code))
+		case errors.Is(err, match.ErrClosed):
+			h.render(w, r, http.StatusGone, templ.MissingRoomPage(code))
 		default:
 			http.Error(w, "Unable to load room", http.StatusInternalServerError)
 		}
@@ -168,13 +180,20 @@ func (h *Handler) RoomState(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			h.render(w, r, http.StatusUnauthorized, templ.JoinRoomPage(code, "", "Your session is not connected to this room. Rejoin to continue."))
-		case errors.Is(err, match.ErrRoomNotFound), errors.Is(err, match.ErrClosed):
+		case errors.Is(err, match.ErrRoomNotFound):
 			if isHTMX(r) {
 				w.Header().Set("HX-Redirect", roomURL(code))
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			h.render(w, r, http.StatusNotFound, templ.MissingRoomPage(code))
+		case errors.Is(err, match.ErrClosed):
+			if isHTMX(r) {
+				w.Header().Set("HX-Redirect", roomURL(code))
+				w.WriteHeader(http.StatusGone)
+				return
+			}
+			h.render(w, r, http.StatusGone, templ.MissingRoomPage(code))
 		default:
 			http.Error(w, "Unable to load room state", http.StatusInternalServerError)
 		}
@@ -202,12 +221,12 @@ func (h *Handler) Finish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Leave(w http.ResponseWriter, r *http.Request) {
-	sess, ok := h.getSession(w, r)
-	if !ok {
+	if err := parseForm(w, r); err != nil {
+		h.renderMutationFormError(w, r, err)
 		return
 	}
-	if err := parseForm(w, r); err != nil {
-		h.renderMutationError(w, r, sess.ID, formErrorStatus(err), formErrorMessage(err), nil)
+	sess, ok := h.getSession(w, r)
+	if !ok {
 		return
 	}
 	code := match.NormalizeCode(r.PathValue("code"))
@@ -224,12 +243,12 @@ func (h *Handler) Leave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, apply mutation) {
-	sess, ok := h.getSession(w, r)
-	if !ok {
+	if err := parseForm(w, r); err != nil {
+		h.renderMutationFormError(w, r, err)
 		return
 	}
-	if err := parseForm(w, r); err != nil {
-		h.renderMutationError(w, r, sess.ID, formErrorStatus(err), formErrorMessage(err), nil)
+	sess, ok := h.getSession(w, r)
+	if !ok {
 		return
 	}
 	code := match.NormalizeCode(r.PathValue("code"))
@@ -245,6 +264,37 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, apply mutation)
 	http.Redirect(w, r, roomURL(snapshot.Code), http.StatusSeeOther)
 }
 
+func (h *Handler) renderMutationFormError(w http.ResponseWriter, r *http.Request, formErr error) {
+	status := formErrorStatus(formErr)
+	message := formErrorMessage(formErr)
+	if sessionID := h.existingSessionID(r); sessionID != "" && h.Matches != nil {
+		code := match.NormalizeCode(r.PathValue("code"))
+		if snapshot, err := h.Matches.Snapshot(code, sessionID); err == nil {
+			if isHTMX(r) {
+				h.render(w, r, status, templ.RoomState(snapshot, message))
+			} else {
+				h.render(w, r, status, templ.RoomPage(snapshot, message))
+			}
+			return
+		}
+	}
+	http.Error(w, message, status)
+}
+
+func (h *Handler) existingSessionID(r *http.Request) string {
+	if h.Manager == nil {
+		return ""
+	}
+	cookie, err := r.Cookie("session_id")
+	if err != nil || cookie.Value == "" {
+		return ""
+	}
+	if h.Manager.PeekSession(cookie.Value) == nil {
+		return ""
+	}
+	return cookie.Value
+}
+
 func (h *Handler) renderMutationError(w http.ResponseWriter, r *http.Request, sessionID string, status int, message string, cause error) {
 	code := match.NormalizeCode(r.PathValue("code"))
 	if errors.Is(cause, match.ErrNotMember) {
@@ -258,25 +308,31 @@ func (h *Handler) renderMutationError(w http.ResponseWriter, r *http.Request, se
 	}
 	snapshot, err := h.Matches.Snapshot(code, sessionID)
 	if err != nil {
-		if errors.Is(err, match.ErrNotMember) {
+		switch {
+		case errors.Is(err, match.ErrNotMember):
 			if isHTMX(r) {
 				w.Header().Set("HX-Redirect", roomURL(code))
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			h.render(w, r, http.StatusUnauthorized, templ.JoinRoomPage(code, "", "Your session is not connected to this room. Rejoin to continue."))
-			return
-		}
-		if errors.Is(err, match.ErrRoomNotFound) || errors.Is(err, match.ErrClosed) {
+		case errors.Is(err, match.ErrClosed) || (errors.Is(cause, match.ErrClosed) && errors.Is(err, match.ErrRoomNotFound)):
+			if isHTMX(r) {
+				w.Header().Set("HX-Redirect", roomURL(code))
+				w.WriteHeader(http.StatusGone)
+				return
+			}
+			h.render(w, r, http.StatusGone, templ.MissingRoomPage(code))
+		case errors.Is(err, match.ErrRoomNotFound):
 			if isHTMX(r) {
 				w.Header().Set("HX-Redirect", roomURL(code))
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			h.render(w, r, http.StatusNotFound, templ.MissingRoomPage(code))
-			return
+		default:
+			http.Error(w, "Unable to load room state", http.StatusInternalServerError)
 		}
-		http.Error(w, "Unable to load room state", http.StatusInternalServerError)
 		return
 	}
 	if isHTMX(r) {
@@ -288,9 +344,10 @@ func (h *Handler) renderMutationError(w http.ResponseWriter, r *http.Request, se
 
 func (h *Handler) renderJoinError(w http.ResponseWriter, r *http.Request, code, username string, err error) {
 	status := errorStatus(err)
-	if errors.Is(err, match.ErrRoomNotFound) || errors.Is(err, match.ErrClosed) {
-		h.render(w, r, http.StatusNotFound, templ.JoinRoomPage(code, username, err.Error()))
-		return
+	if errors.Is(err, match.ErrRoomNotFound) {
+		status = http.StatusNotFound
+	} else if errors.Is(err, match.ErrClosed) {
+		status = http.StatusGone
 	}
 	h.render(w, r, status, templ.JoinRoomPage(code, username, err.Error()))
 }
@@ -302,11 +359,42 @@ func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) (*session.S
 	}
 	sess, cookie, err := h.Manager.GetOrCreateSession(r)
 	if err != nil {
+		if errors.Is(err, session.ErrSessionLimit) {
+			http.Error(w, "Unable to load session", http.StatusServiceUnavailable)
+			return nil, false
+		}
 		http.Error(w, "Unable to load session", http.StatusInternalServerError)
 		return nil, false
 	}
 	http.SetCookie(w, &cookie)
 	return sess, true
+}
+
+func (h *Handler) acquireEventStream(sessionID string) bool {
+	h.streamsMu.Lock()
+	defer h.streamsMu.Unlock()
+	if h.activeStreams == nil {
+		h.activeStreams = make(map[string]int)
+	}
+	if h.activeStreams[sessionID] >= MaxEventStreamsPerSession {
+		return false
+	}
+	h.activeStreams[sessionID]++
+	return true
+}
+
+func (h *Handler) releaseEventStream(sessionID string) {
+	h.streamsMu.Lock()
+	defer h.streamsMu.Unlock()
+	if h.activeStreams == nil {
+		return
+	}
+	count := h.activeStreams[sessionID]
+	if count <= 1 {
+		delete(h.activeStreams, sessionID)
+		return
+	}
+	h.activeStreams[sessionID] = count - 1
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, component renderable) {
@@ -360,10 +448,12 @@ func errorStatus(err error) int {
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, match.ErrNotHost):
 		return http.StatusForbidden
-	case errors.Is(err, match.ErrRoomFull), errors.Is(err, match.ErrGameStarted), errors.Is(err, match.ErrNotActive):
+	case errors.Is(err, match.ErrRoomFull), errors.Is(err, match.ErrGameStarted), errors.Is(err, match.ErrNotActive), errors.Is(err, match.ErrAlreadyInRoom):
 		return http.StatusConflict
 	case errors.Is(err, match.ErrClosed):
 		return http.StatusGone
+	case errors.Is(err, match.ErrRoomLimit):
+		return http.StatusTooManyRequests
 	default:
 		return http.StatusInternalServerError
 	}

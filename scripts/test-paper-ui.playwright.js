@@ -8,6 +8,7 @@ async (page) => {
   const baseURL = (configuredURL || "http://localhost:9779").replace(/\/$/, "");
   const timeout = 25000;
   const checks = [];
+  const skippedChecks = [];
   const guestContexts = [];
   const guestPages = [];
   const createdRoomCodes = [];
@@ -497,14 +498,17 @@ async (page) => {
         transparent: "rgba(0, 0, 0, 0)",
         normal: "rgb(232, 222, 195)",
         door: "rgb(74, 166, 200)",
+        hidden: "rgb(142, 124, 216)",
         destructible: "rgb(216, 91, 82)",
       };
-      const allowed = new Set(Object.values(colors));
       const borderColors = [];
-      for (const cell of state.querySelectorAll(".room-cell")) {
+      for (const cell of state.querySelectorAll(".room-cell.charted-room")) {
         const style = getComputedStyle(cell);
         borderColors.push(style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor);
       }
+      const unchartedWallMetadataLeaks = Array.from(state.querySelectorAll(".room-cell.uncharted-room"))
+        .map((cell) => cell.getAttribute("style") || "")
+        .filter((style) => /border-(top|right|bottom|left)-color|#[0-9a-fA-F]{3,8}/.test(style));
       const walls = Array.from(state.querySelectorAll(".map-wall"), (line) => {
         const box = {
           x1: Number(line.getAttribute("x1")),
@@ -516,11 +520,13 @@ async (page) => {
         const end = `${Math.max(box.x1, box.x2)},${Math.max(box.y1, box.y2)}`;
         const type = line.dataset.wallType;
         const expectedColor =
-          type === "door" || type === "hidden_door"
+          type === "door"
             ? colors.door
-            : type === "destructible"
-              ? colors.destructible
-              : colors.normal;
+            : type === "hidden_door"
+              ? colors.hidden
+              : type === "destructible"
+                ? colors.destructible
+                : colors.normal;
         const computed = getComputedStyle(line);
         return {
           ...box,
@@ -532,10 +538,15 @@ async (page) => {
           expectedColor,
         };
       });
+      const legendColor = (selector) => {
+        const node = state.querySelector(selector);
+        return node ? getComputedStyle(node).backgroundColor : "";
+      };
       const legend = {
-        normal: getComputedStyle(state.querySelector(".legend-normal")).backgroundColor,
-        door: getComputedStyle(state.querySelector(".legend-door")).backgroundColor,
-        destructible: getComputedStyle(state.querySelector(".legend-damaged")).backgroundColor,
+        normal: legendColor(".legend-normal"),
+        door: legendColor(".legend-door"),
+        hidden: legendColor(".legend-hidden"),
+        destructible: legendColor(".legend-damaged"),
       };
       const floor = state.querySelector(".room-cell.uncharted-room, .empty-cell");
       const floorColor = floor ? getComputedStyle(floor).backgroundColor : "";
@@ -544,15 +555,13 @@ async (page) => {
         bodyColor: getComputedStyle(document.body).backgroundColor,
         floorColor,
         borderColors,
+        unchartedWallMetadataLeaks,
         walls,
         legend,
         paletteCoverage: {
-          blueInMatrix: borderColors.includes(colors.door),
-          redInMatrix: borderColors.includes(colors.destructible),
-          blueInVisibleWalls: visibleWallPalette.has(colors.door),
-          redInVisibleWalls: visibleWallPalette.has(colors.destructible),
-          blueInLegend: legend.door === colors.door,
-          redInLegend: legend.destructible === colors.destructible,
+          doorInVisibleWalls: visibleWallPalette.has(colors.door),
+          hiddenDoorInVisibleWalls: visibleWallPalette.has(colors.hidden),
+          destructibleInVisibleWalls: visibleWallPalette.has(colors.destructible),
         },
       };
     });
@@ -806,12 +815,18 @@ async (page) => {
       `unexplored floor is not dark: ${palette.floorColor}`,
     );
     const invalidMetadata = palette.borderColors.filter(
-      (color) => !["rgba(0, 0, 0, 0)", "rgb(232, 222, 195)", "rgb(74, 166, 200)", "rgb(216, 91, 82)"].includes(color),
+      (color) =>
+        !["rgba(0, 0, 0, 0)", "rgb(232, 222, 195)", "rgb(74, 166, 200)", "rgb(142, 124, 216)", "rgb(216, 91, 82)"].includes(color),
     );
-    assert(invalidMetadata.length === 0, "Wall metadata palette", `unexpected room-cell border colors: ${JSON.stringify(invalidMetadata)}`);
+    assert(invalidMetadata.length === 0, "Wall metadata palette", `unexpected charted room-cell border colors: ${JSON.stringify(invalidMetadata)}`);
+    assert(
+      palette.unchartedWallMetadataLeaks.length === 0,
+      "Uncharted wall metadata",
+      `uncharted room cells leaked wall border styles: ${JSON.stringify(palette.unchartedWallMetadataLeaks)}`,
+    );
     assert(palette.walls.length > 0, "Rendered wall metadata", "no SVG wall segments are visible");
     const invalidWalls = palette.walls.filter((wall) => wall.stroke !== wall.expectedColor);
-    assert(invalidWalls.length === 0, "Rendered wall palette", `wall strokes do not match metadata: ${JSON.stringify(invalidWalls)}`);
+    assert(invalidWalls.length === 0, "Rendered wall palette", `visible SVG wall strokes do not match wall type palette: ${JSON.stringify(invalidWalls)}`);
     const edgeCounts = new Map();
     for (const wall of palette.walls) edgeCounts.set(wall.edge, (edgeCounts.get(wall.edge) || 0) + 1);
     const duplicateEdges = Array.from(edgeCounts).filter(([, count]) => count > 1);
@@ -821,16 +836,35 @@ async (page) => {
     assert(testedWall.strokeWidth === "3px", "Wall stroke geometry", `expected 3px stroke, got ${testedWall.strokeWidth}`);
     if (normalWall) {
       assert(normalWall.stroke === "rgb(232, 222, 195)", "Normal wall color", `got ${normalWall.stroke}`);
-    } else {
-      assert(palette.legend.normal === "rgb(232, 222, 195)", "Normal wall color", `normal legend is ${palette.legend.normal}`);
     }
-    assert(
-      (palette.paletteCoverage.blueInMatrix || palette.paletteCoverage.blueInVisibleWalls || palette.paletteCoverage.blueInLegend) &&
-        (palette.paletteCoverage.redInMatrix || palette.paletteCoverage.redInVisibleWalls || palette.paletteCoverage.redInLegend),
-      "Special wall palette coverage",
-      `door/destructible colors missing from matrix, visible walls, and legend: ${JSON.stringify(palette.paletteCoverage)}`,
-    );
-    mark("Body/floor and inline wall palette verified; SVG walls use 3px strokes with unique shared edges");
+    const legendExpectations = [
+      ["Normal wall", palette.legend.normal, "rgb(232, 222, 195)"],
+      ["Door", palette.legend.door, "rgb(74, 166, 200)"],
+      ["Hidden door", palette.legend.hidden, "rgb(142, 124, 216)"],
+      ["Destructible wall", palette.legend.destructible, "rgb(216, 91, 82)"],
+    ];
+    for (const [label, actual, expected] of legendExpectations) {
+      assert(actual === expected, "Wall legend palette", `${label} legend color = ${JSON.stringify(actual)}, expected ${expected}`);
+    }
+    for (const coverage of [
+      { key: "doorInVisibleWalls", type: "door", color: "rgb(74, 166, 200)", label: "door" },
+      { key: "hiddenDoorInVisibleWalls", type: "hidden_door", color: "rgb(142, 124, 216)", label: "hidden door" },
+      { key: "destructibleInVisibleWalls", type: "destructible", color: "rgb(216, 91, 82)", label: "destructible" },
+    ]) {
+      if (!palette.paletteCoverage[coverage.key]) {
+        const message = `No visible ${coverage.label} wall in current chart; visible ${coverage.label} wall palette coverage check skipped`;
+        skippedChecks.push(message);
+        console.log(message);
+        continue;
+      }
+      const matchingWalls = palette.walls.filter((wall) => wall.type === coverage.type);
+      assert(
+        matchingWalls.length > 0 && matchingWalls.every((wall) => wall.stroke === coverage.color),
+        "Special wall palette coverage",
+        `visible ${coverage.label} walls do not match ${coverage.color}: ${JSON.stringify(matchingWalls)}`,
+      );
+    }
+    mark("Body/floor and charted wall metadata verified; visible SVG wall strokes and legend swatches match type palette with 3px unique shared edges");
 
     // Keep the native inspector open across two genuine guest-join revisions.
     const quickSlots = page.locator("#room-state button[data-quick-slot]");
@@ -871,22 +905,83 @@ async (page) => {
         );
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await dialog.waitFor({ state: "hidden", timeout });
-        if ((await quickSlots.count()) > 1) {
-          const secondSlot = quickSlots.nth(1);
-          await secondSlot.click();
-          assert((await secondSlot.getAttribute("aria-pressed")) === "true", "Quick-slot selection", "click did not select slot 2");
-          await page.keyboard.press("1");
-          assert(
-            (await firstSlot.getAttribute("aria-pressed")) === "true" &&
-              (await secondSlot.getAttribute("aria-pressed")) === "false",
-            "Quick-slot keyboard selection",
-            "keyboard 1 did not restore slot 1 aria-pressed state",
-          );
+        const syntheticItem = {
+          name: "Synthetic Beacon",
+          description: "Synthetic second quick-slot item for keyboard selection verification.",
+        };
+        const syntheticSlotInjected = await page.evaluate(({ name, description }) => {
+          const state = document.querySelector("#room-state");
+          const slots = state?.querySelector(".quickbelt-slots");
+          const source = slots?.querySelector("button[data-quick-slot]");
+          if (!slots || !source || slots.querySelector('button[data-quick-slot="1"]')) {
+            return false;
+          }
+          const clone = source.cloneNode(true);
+          clone.dataset.quickSlot = "1";
+          clone.dataset.itemName = name;
+          clone.dataset.itemDescription = description;
+          clone.classList.remove("quick-slot-selected");
+          clone.setAttribute("aria-pressed", "false");
+          clone.setAttribute("aria-label", `Inspect ${name} in room slot 2`);
+          const nameNode = clone.querySelector(".slot-item-name");
+          if (nameNode) nameNode.textContent = name;
+          const glyph = clone.querySelector(".item-glyph");
+          if (glyph) {
+            glyph.className = "item-glyph item-glyph-charge";
+            glyph.textContent = "II";
+          }
+          slots.appendChild(clone);
+          return true;
+        }, syntheticItem);
+        if (syntheticSlotInjected) {
+          const syntheticSlot = page.locator("#room-state button[data-quick-slot='1']");
+          try {
+            assert(
+              (await firstSlot.getAttribute("aria-pressed")) === "true",
+              "Quick-slot keyboard selection",
+              "real slot 1 was not selected before keyboard selection test",
+            );
+            await page.keyboard.press("2");
+            assert(
+              (await syntheticSlot.count()) === 1 &&
+                (await syntheticSlot.getAttribute("aria-pressed")) === "true" &&
+                (await firstSlot.getAttribute("aria-pressed")) === "false",
+              "Quick-slot keyboard selection",
+              "keyboard 2 did not select synthetic slot 2 and clear slot 1",
+            );
+            assert(
+              ((await page.locator("#room-state [data-detail-name]").textContent()) || "").trim() === syntheticItem.name &&
+                ((await page.locator("#room-state [data-detail-description]").textContent()) || "").trim() === syntheticItem.description,
+              "Quick-slot keyboard selection",
+              "item detail did not update to synthetic slot 2 content",
+            );
+            await page.keyboard.press("1");
+            assert(
+              (await firstSlot.getAttribute("aria-pressed")) === "true" &&
+                (await syntheticSlot.getAttribute("aria-pressed")) === "false",
+              "Quick-slot keyboard selection",
+              "keyboard 1 did not restore real slot 1 selection",
+            );
+            assert(
+              ((await page.locator("#room-state [data-detail-name]").textContent()) || "").trim() === itemName &&
+                ((await page.locator("#room-state [data-detail-description]").textContent()) || "").trim() === itemDescription,
+              "Quick-slot keyboard selection",
+              "item detail did not restore real slot 1 content",
+            );
+          } finally {
+            await page.evaluate(() => {
+              document.querySelector("#room-state button[data-quick-slot='1']")?.remove();
+            });
+          }
         } else {
           await page.keyboard.press("1");
-          assert((await firstSlot.getAttribute("aria-pressed")) === "true", "Quick-slot keyboard selection", "keyboard 1 did not select slot 1");
+          assert(
+            (await firstSlot.getAttribute("aria-pressed")) === "true",
+            "Quick-slot keyboard selection",
+            "keyboard 1 did not select the single real slot",
+          );
         }
-        mark("Inspect dialog retained real item details across two guest-join SSE pushes; Close and keyboard slot selection worked");
+        mark("Inspect dialog retained real item details across two guest-join SSE pushes; Close and synthetic second-slot keyboard selection worked");
       }
     }
     await waitForRoom(page, { code: roomCode, status: "lobby", playerCount: 8 }, "Eight-player primary roster SSE update");
@@ -1116,6 +1211,7 @@ async (page) => {
 
     return {
       checks,
+      skippedChecks,
       roomCode,
       createdRoomCodes,
       viewer: viewerCharacterName,

@@ -17,6 +17,15 @@ async (page) => {
   let roomCode = "";
   let secondaryHostPage = null;
 
+  function isKeepaliveProbeRequest(request) {
+    try {
+      const headers = request.headers();
+      return (headers["x-sse-keepalive-probe"] || headers["X-SSE-Keepalive-Probe"] || "") === "true";
+    } catch {
+      return false;
+    }
+  }
+
   function assert(condition, step, detail) {
     if (!condition) throw new Error(`${step}: ${detail}`);
   }
@@ -269,6 +278,7 @@ async (page) => {
   }
 
   page.on("request", (request) => {
+    if (isKeepaliveProbeRequest(request)) return;
     try {
       const url = new URL(request.url());
       if (/^\/rooms\/[A-Z0-9]{6}\/events$/.test(url.pathname)) {
@@ -282,6 +292,7 @@ async (page) => {
     }
   });
   page.on("response", (response) => {
+    if (isKeepaliveProbeRequest(response.request())) return;
     try {
       const url = new URL(response.url());
       if (/^\/rooms\/[A-Z0-9]{6}\/events$/.test(url.pathname)) {
@@ -293,6 +304,7 @@ async (page) => {
     }
   });
   page.on("requestfailed", (request) => {
+    if (isKeepaliveProbeRequest(request)) return;
     try {
       const url = new URL(request.url());
       if (/^\/rooms\/[A-Z0-9]{6}\/events$/.test(url.pathname)) {
@@ -431,7 +443,76 @@ async (page) => {
       "SSE idle revision",
       "room revision changed without a room mutation",
     );
-    mark("3.2s unchanged lobby produced no state GET, no extra stream, no HTMX swap, and no faded action controls");
+    const beforeKeepalive = await page.evaluate(() => ({
+      swaps: window.__sseTestAfterSwaps,
+      connections: window.__sseTestAfterConnections.length,
+      messages: window.__sseTestBeforeMessages.length,
+      revision: Number(document.querySelector("#room-state")?.dataset.revision),
+    }));
+    const keepaliveObservation = await page.evaluate(async ({ code, timeoutMs }) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let reader = null;
+      try {
+        const response = await fetch(`/rooms/${code}/events`, {
+          method: "GET",
+          headers: {
+            Accept: "text/event-stream",
+            "X-SSE-Keepalive-Probe": "true",
+          },
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) {
+          return { observed: false, status: response.status, reason: `unexpected probe response status ${response.status}` };
+        }
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            return { observed: false, status: response.status, reason: "probe stream ended before keepalive", tail: buffer.slice(-200) };
+          }
+          buffer += decoder.decode(value, { stream: true });
+          if (/^: keepalive\r?$/m.test(buffer)) {
+            return { observed: true, status: response.status, comment: ": keepalive", tail: buffer.slice(-200) };
+          }
+        }
+      } catch (error) {
+        return { observed: false, reason: error?.name || "error", message: String(error?.message || error) };
+      } finally {
+        clearTimeout(timer);
+        try {
+          await reader?.cancel();
+        } catch {
+          // Probe stream may already be closed or aborted.
+        }
+        controller.abort();
+      }
+    }, { code: roomCode, timeoutMs: 20000 });
+    assert(
+      keepaliveObservation.observed,
+      "SSE keepalive comment",
+      `did not observe ": keepalive" heartbeat within 20s: ${JSON.stringify(keepaliveObservation)}`,
+    );
+    const afterKeepalive = await page.evaluate(() => ({
+      swaps: window.__sseTestAfterSwaps,
+      connections: window.__sseTestAfterConnections.length,
+      messages: window.__sseTestBeforeMessages.length,
+      revision: Number(document.querySelector("#room-state")?.dataset.revision),
+    }));
+    assert(
+      afterKeepalive.swaps === beforeKeepalive.swaps &&
+        afterKeepalive.connections === beforeKeepalive.connections &&
+        afterKeepalive.messages === beforeKeepalive.messages &&
+        afterKeepalive.revision === beforeKeepalive.revision &&
+        streamRequests.length === 1,
+      "SSE keepalive quiet period",
+      `keepalive observation caused swaps, messages, reconnects, or extra tracked streams: before=${JSON.stringify(beforeKeepalive)}, after=${JSON.stringify(afterKeepalive)}, streamRequests=${streamRequests.length}`,
+    );
+    mark("3.2s unchanged lobby produced no state GET, no extra stream, no HTMX swap, and no faded action controls; server sent : keepalive comment");
 
     const firstGuestName = "SSE Scout";
     const firstGuest = await newIndependentPage();

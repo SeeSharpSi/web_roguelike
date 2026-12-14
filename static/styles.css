@@ -494,6 +494,23 @@ p {
 	gap: calc(3 * var(--ui-unit));
 }
 
+.viewer-label-row {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: calc(6 * var(--ui-unit));
+}
+
+.viewer-username {
+	max-width: calc(130 * var(--ui-unit));
+	overflow: hidden;
+	color: var(--muted);
+	font-size: calc(10 * var(--ui-unit));
+	line-height: calc(13 * var(--ui-unit));
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .viewer-name {
 	max-width: calc(150 * var(--ui-unit));
 	overflow: hidden;
@@ -811,6 +828,16 @@ p {
 	white-space: nowrap;
 }
 
+.crew-username {
+	display: block;
+	overflow: hidden;
+	color: var(--muted);
+	font-size: calc(10 * var(--ui-unit));
+	line-height: calc(12 * var(--ui-unit));
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .crew-metadata {
 	color: var(--muted);
 	font-size: calc(10 * var(--ui-unit));
@@ -1040,6 +1067,10 @@ p {
 
 .legend-door {
 	background: var(--cyan);
+}
+
+.legend-hidden {
+	background: var(--map-wall-hidden, #8E7CD8);
 }
 
 .legend-damaged {

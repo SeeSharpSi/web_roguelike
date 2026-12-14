@@ -15,7 +15,14 @@ import (
 	"seesharpsi/web_roguelike/templ"
 )
 
-const eventHeartbeatInterval = 15 * time.Second
+const defaultHeartbeatInterval = 15 * time.Second
+
+func (h *Handler) heartbeatInterval() time.Duration {
+	if h.HeartbeatInterval > 0 {
+		return h.HeartbeatInterval
+	}
+	return defaultHeartbeatInterval
+}
 
 func (h *Handler) RoomEvents(w http.ResponseWriter, r *http.Request) {
 	if h.Manager == nil || h.Matches == nil {
@@ -40,6 +47,11 @@ func (h *Handler) RoomEvents(w http.ResponseWriter, r *http.Request) {
 		h.writeInitialWatchError(w, err)
 		return
 	}
+	if !h.acquireEventStream(sessionID) {
+		http.Error(w, "Too many active room event streams", http.StatusTooManyRequests)
+		return
+	}
+	defer h.releaseEventStream(sessionID)
 
 	controller := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream;charset=utf-8")
@@ -60,14 +72,21 @@ func (h *Handler) RoomEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	heartbeat := time.NewTicker(eventHeartbeatInterval)
+	var shutdown <-chan struct{}
+	if h.ShutdownCtx != nil {
+		shutdown = h.ShutdownCtx.Done()
+	}
+
+	heartbeat := time.NewTicker(h.heartbeatInterval())
 	defer heartbeat.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-shutdown:
+			return
 		case <-changed:
-			if h.Manager.GetSession(sessionID) == nil {
+			if h.Manager.PeekSession(sessionID) == nil {
 				h.writeRoomRedirect(w, controller, code)
 				return
 			}
@@ -88,8 +107,14 @@ func (h *Handler) RoomEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			lastSent = snapshot.Revision
 		case <-heartbeat.C:
-			if h.Manager.GetSession(sessionID) == nil {
+			if h.Manager.PeekSession(sessionID) == nil {
 				h.writeRoomRedirect(w, controller, code)
+				return
+			}
+			if err := h.Matches.Touch(code, sessionID); err != nil {
+				if shouldRedirectRoomEvents(err) {
+					h.writeRoomRedirect(w, controller, code)
+				}
 				return
 			}
 			if !writeSSEFrame(w, controller, ": keepalive\n\n") {
@@ -103,8 +128,10 @@ func (h *Handler) writeInitialWatchError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, match.ErrNotMember):
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-	case errors.Is(err, match.ErrRoomNotFound), errors.Is(err, match.ErrClosed):
+	case errors.Is(err, match.ErrRoomNotFound):
 		http.Error(w, "Room not found", http.StatusNotFound)
+	case errors.Is(err, match.ErrClosed):
+		http.Error(w, "Room is closed", http.StatusGone)
 	default:
 		http.Error(w, "Unable to load room events", http.StatusInternalServerError)
 	}

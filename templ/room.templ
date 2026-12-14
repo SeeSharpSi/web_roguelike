@@ -61,7 +61,10 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				<div class="viewer-meta">
 					<span class="player-avatar">P{ strconv.Itoa(playerNumber(snapshot, snapshot.Viewer.ID)) }</span>
 					<span class="viewer-copy">
-						<span class="meta-label">PLAYING AS</span>
+						<span class="viewer-label-row">
+							<span class="meta-label">PLAYING AS</span>
+							<span class="viewer-username">{ "@" + snapshot.Viewer.Username }</span>
+						</span>
 						<span class="viewer-name">{ snapshot.Viewer.Player.Name }</span>
 					</span>
 				</div>
@@ -97,6 +100,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 								<li><span class="legend-player legend-crew" aria-hidden="true">P</span><span>Crew positions</span></li>
 								<li><span class="legend-wall legend-normal" aria-hidden="true"></span><span>Normal wall</span></li>
 								<li><span class="legend-wall legend-door" aria-hidden="true"></span><span>Door</span></li>
+								<li><span class="legend-wall legend-hidden" aria-hidden="true"></span><span>Hidden door</span></li>
 								<li><span class="legend-wall legend-damaged" aria-hidden="true"></span><span>Destructible wall</span></li>
 							</ul>
 						</div>
@@ -172,6 +176,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 								<span class={ playerBadgeClass(participant, snapshot) } aria-hidden="true">P{ strconv.Itoa(playerNumber(snapshot, participant.ID)) }</span>
 								<span class="crew-identity">
 									<span class="crew-name">{ participant.Player.Name }</span>
+									<span class="crew-username">{ "@" + participant.Username }</span>
 									<span class="crew-metadata">{ coordinateLabel(participant.Player.Position, snapshot.World.Length) } · { strconv.Itoa(participant.Player.Health) } HP</span>
 								</span>
 								<span class="crew-status">
@@ -181,9 +186,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 									if participant.ID == snapshot.Viewer.ID {
 										<span class="you-badge">You</span>
 									}
-									if participant.ID != snapshot.HostPlayerID && participant.ID != snapshot.Viewer.ID {
-										<span class="crew-life-status">{ playerVitalsStatus(participant.Player) }</span>
-									}
+									<span class="crew-life-status">{ playerVitalsStatus(participant.Player) }</span>
 								</span>
 							</li>
 						}
@@ -303,6 +306,7 @@ func mapPlayers(snapshot match.Snapshot) []MapPlayer {
 			Name:     participant.Player.Name,
 			Position: participant.Player.Position,
 			IsViewer: participant.ID == snapshot.Viewer.ID,
+			Alive:    participant.Player.Alive,
 			Number:   index + 1,
 		})
 	}

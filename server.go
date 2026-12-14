@@ -35,9 +35,13 @@ func main() {
 	sessionManager := session.NewManager()
 	matchRegistry := match.NewRegistry()
 
+	sseCtx, cancelSSE := context.WithCancel(context.Background())
+	defer cancelSSE()
+
 	h := &handlers.Handler{
-		Manager: sessionManager,
-		Matches: matchRegistry,
+		Manager:     sessionManager,
+		Matches:     matchRegistry,
+		ShutdownCtx: sseCtx,
 	}
 
 	// Serve static assets separately from dynamic application responses.
@@ -51,10 +55,15 @@ func main() {
 	go cleanupLoop(ctx, sessionManager, matchRegistry)
 
 	server := http.Server{
-		Addr:        root_ip.Host,
-		Handler:     mux,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		Addr:              root_ip.Host,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return context.Background() },
 	}
+	server.RegisterOnShutdown(cancelSSE)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

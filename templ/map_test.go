@@ -40,12 +40,13 @@ var (
 func TestRenderedSpecialEdgesHaveCreamWallSupport(t *testing.T) {
 	const normalWallColor = "#E8DEC3"
 	const doorColor = "#4AA6C8"
+	const hiddenDoorColor = "#8E7CD8"
 	const destructibleColor = "#D85B52"
 	cellCountRE := regexp.MustCompile(`grid-template-columns:\s*repeat\((\d+),`)
 	rowCountRE := regexp.MustCompile(`grid-template-rows:\s*repeat\((\d+),`)
 	normalColors := map[string]bool{normalWallColor: true}
-	specialColors := map[string]bool{doorColor: true, destructibleColor: true}
-	allowedColors := map[string]bool{"transparent": true, normalWallColor: true, doorColor: true, destructibleColor: true}
+	specialColors := map[string]bool{doorColor: true, hiddenDoorColor: true, destructibleColor: true}
+	allowedColors := map[string]bool{"transparent": true, normalWallColor: true, doorColor: true, hiddenDoorColor: true, destructibleColor: true}
 	seen := map[string]bool{}
 
 	for seed := 1; seed <= 256; seed++ {
@@ -158,7 +159,7 @@ func TestRenderedSpecialEdgesHaveCreamWallSupport(t *testing.T) {
 			}
 		}
 	}
-	for _, color := range []string{doorColor, destructibleColor} {
+	for _, color := range []string{doorColor, hiddenDoorColor, destructibleColor} {
 		if !seen[color] {
 			t.Fatalf("seed corpus did not render special wall color %q", color)
 		}
@@ -175,6 +176,7 @@ func TestMapWithPlayersRendersCanonicalWallOverlay(t *testing.T) {
 		Name:     "Ada",
 		Position: viewerPosition,
 		IsViewer: true,
+		Alive:    true,
 		Number:   2,
 	}}
 	var output bytes.Buffer
@@ -249,6 +251,90 @@ func TestMapWithPlayersRendersCanonicalWallOverlay(t *testing.T) {
 		if got, exists := gotTypes[key]; !exists || got != wantType {
 			t.Errorf("edge %s type = %q (present %t), want %q", key, got, exists, wantType)
 		}
+	}
+}
+
+func TestMapWithPlayersUnchartedCellsDoNotLeakWallColors(t *testing.T) {
+	m := twoByTwoMap()
+	viewerPosition := game.Pos{X: 0, Y: 1}
+	m.Explored = map[game.Pos]*game.Room{
+		viewerPosition: m.Rooms[viewerPosition],
+	}
+	viewer := game.Player{Alive: true, Position: viewerPosition}
+	players := []templ.MapPlayer{{
+		ID:       "viewer-id",
+		Name:     "Ada",
+		Position: viewerPosition,
+		IsViewer: true,
+		Alive:    true,
+		Number:   1,
+	}}
+
+	var output bytes.Buffer
+	if err := templ.MapWithPlayers(m, viewer, players).Render(context.Background(), &output); err != nil {
+		t.Fatalf("render partially explored map: %v", err)
+	}
+	html := output.String()
+
+	if attrs, ok := findClassedElement(html, "svg", "map-walls"); !ok || attrs["viewBox"] != "0 0 76 76" {
+		t.Fatal("partially explored map has no map-walls SVG overlay")
+	}
+
+	hexColorRE := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}`)
+	borderProperties := []string{
+		"border-top-color",
+		"border-right-color",
+		"border-bottom-color",
+		"border-left-color",
+	}
+	cells := renderedRoomCells(html)
+	if len(cells) != 4 {
+		t.Fatalf("got %d room cells, want 4", len(cells))
+	}
+	chartedCount := 0
+	unchartedCount := 0
+	for _, cell := range cells {
+		x := mustIntAttribute(t, cell, "data-x")
+		y := mustIntAttribute(t, cell, "data-y")
+		position := game.Pos{X: x, Y: y}
+		if hasClass(cell["class"], "charted-room") {
+			chartedCount++
+			room := m.Rooms[position]
+			colors := borderColorMap(cell["style"])
+			for side, want := range map[string]string{
+				"top":    wallPalette(room.NWall.Type),
+				"right":  wallPalette(room.EWall.Type),
+				"bottom": wallPalette(room.SWall.Type),
+				"left":   wallPalette(room.WWall.Type),
+			} {
+				if got := colors[side]; got != want {
+					t.Errorf("charted cell (%d,%d) %s border color = %q, want %q", x, y, side, got, want)
+				}
+			}
+			continue
+		}
+
+		unchartedCount++
+		if !hasClass(cell["class"], "uncharted-room") {
+			t.Errorf("cell (%d,%d) is neither charted-room nor uncharted-room: %q", x, y, cell["class"])
+		}
+		style := cell["style"]
+		for _, property := range borderProperties {
+			if strings.Contains(style, property) {
+				t.Errorf("uncharted cell (%d,%d) leaks %s in style %q", x, y, property, style)
+			}
+		}
+		if hexColorRE.MatchString(style) {
+			t.Errorf("uncharted cell (%d,%d) leaks wall color in style %q", x, y, style)
+		}
+		for name, value := range cell {
+			if hexColorRE.MatchString(value) {
+				t.Errorf("uncharted cell (%d,%d) attribute %s leaks wall color %q", x, y, name, value)
+			}
+		}
+	}
+	if chartedCount != 1 || unchartedCount != 3 {
+		t.Fatalf("got %d charted and %d uncharted cells, want 1 charted and 3 uncharted", chartedCount, unchartedCount)
 	}
 }
 
@@ -448,8 +534,10 @@ func wallPalette(wallType game.WallType) string {
 	switch wallType {
 	case game.WallEmpty:
 		return "transparent"
-	case game.WallDoor, game.WallHiddenDoor:
+	case game.WallDoor:
 		return "#4AA6C8"
+	case game.WallHiddenDoor:
+		return "#8E7CD8"
 	case game.WallIndestructible:
 		return "#E8DEC3"
 	case game.WallDestructible:

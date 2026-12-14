@@ -1,5 +1,9 @@
 async (page) => {
-  const baseURL = "http://localhost:9779";
+  const configuredURL =
+    typeof process !== "undefined" && process.env
+      ? process.env.SSE_CLEANUP_TEST_URL || process.env.SSE_TEST_URL || process.env.ROOMS_TEST_URL
+      : "";
+  const baseURL = (configuredURL || "http://localhost:9779").replace(/\/$/, "");
   const maxAttempts = 12;
   const timeout = 20000;
   const browser = page.context().browser();

@@ -10,7 +10,7 @@ func TestGetPossibleMovesWallTypes(t *testing.T) {
 	}{
 		{name: "empty", wallType: WallEmpty, want: MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: false}},
 		{name: "door", wallType: WallDoor, want: MoveOption{Possible: true, ThroughDoor: true, ThroughHiddenDoor: false}},
-		{name: "hidden door", wallType: WallHiddenDoor, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: true}},
+		{name: "hidden door", wallType: WallHiddenDoor, want: MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: true}},
 		{name: "indestructible", wallType: WallIndestructible, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
 		{name: "destructible", wallType: WallDestructible, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
 		{name: "unknown", wallType: WallType("unknown"), want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
@@ -19,8 +19,11 @@ func TestGetPossibleMovesWallTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := Map{Rooms: map[Pos]*Room{{}: {NWall: Wall{Type: tt.wallType}}}}
-			moves := m.GetPossibleMoves(Pos{})
+			m := Map{Rooms: map[Pos]*Room{
+				{X: 1, Y: 1}: {NWall: Wall{Type: tt.wallType}},
+				{X: 1, Y: 2}: {},
+			}}
+			moves := m.GetPossibleMoves(Pos{X: 1, Y: 1})
 			if moves.North != tt.want {
 				t.Fatalf("North = %+v, want %+v", moves.North, tt.want)
 			}
@@ -36,6 +39,10 @@ func TestGetPossibleMovesDirectionMapping(t *testing.T) {
 			EWall: Wall{Type: WallEmpty},
 			WWall: Wall{Type: WallHiddenDoor},
 		},
+		{X: 2, Y: 4}: {},
+		{X: 2, Y: 2}: {},
+		{X: 3, Y: 3}: {},
+		{X: 1, Y: 3}: {},
 	}}
 
 	got := m.GetPossibleMoves(Pos{X: 2, Y: 3})
@@ -43,7 +50,7 @@ func TestGetPossibleMovesDirectionMapping(t *testing.T) {
 		North: MoveOption{Possible: true, ThroughDoor: true},
 		East:  MoveOption{Possible: true},
 		South: MoveOption{},
-		West:  MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: true},
+		West:  MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: true},
 	}
 	if got != want {
 		t.Fatalf("GetPossibleMoves() = %+v, want %+v", got, want)
@@ -65,6 +72,92 @@ func TestGetPossibleMovesMissingRoom(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.m.GetPossibleMoves(tt.pos); got != (PossibleMoves{}) {
 				t.Fatalf("GetPossibleMoves() = %+v, want zero value", got)
+			}
+		})
+	}
+}
+
+func TestGetPossibleMovesRequiresNeighborRoom(t *testing.T) {
+	openRoom := func() *Room {
+		return &Room{
+			NWall: Wall{Type: WallEmpty},
+			SWall: Wall{Type: WallEmpty},
+			EWall: Wall{Type: WallEmpty},
+			WWall: Wall{Type: WallEmpty},
+		}
+	}
+
+	tests := []struct {
+		name string
+		m    Map
+		pos  Pos
+		want PossibleMoves
+	}{
+		{
+			name: "all neighbors missing",
+			m:    Map{Rooms: map[Pos]*Room{{X: 1, Y: 1}: openRoom()}},
+			pos:  Pos{X: 1, Y: 1},
+			want: PossibleMoves{},
+		},
+		{
+			name: "north neighbor missing",
+			m: Map{Rooms: map[Pos]*Room{
+				{X: 1, Y: 1}: openRoom(),
+				{X: 1, Y: 0}: openRoom(),
+				{X: 2, Y: 1}: openRoom(),
+				{X: 0, Y: 1}: openRoom(),
+			}},
+			pos: Pos{X: 1, Y: 1},
+			want: PossibleMoves{
+				South: MoveOption{Possible: true},
+				East:  MoveOption{Possible: true},
+				West:  MoveOption{Possible: true},
+			},
+		},
+		{
+			name: "boundary corner missing south and west",
+			m: Map{Width: 3, Length: 3, Rooms: map[Pos]*Room{
+				{X: 0, Y: 0}: openRoom(),
+				{X: 0, Y: 1}: openRoom(),
+				{X: 1, Y: 0}: openRoom(),
+			}},
+			pos: Pos{X: 0, Y: 0},
+			want: PossibleMoves{
+				North: MoveOption{Possible: true},
+				East:  MoveOption{Possible: true},
+			},
+		},
+		{
+			name: "nil neighbor room",
+			m: Map{Rooms: map[Pos]*Room{
+				{X: 0, Y: 0}: openRoom(),
+				{X: 0, Y: 1}: nil,
+			}},
+			pos:  Pos{X: 0, Y: 0},
+			want: PossibleMoves{},
+		},
+		{
+			name: "door with missing neighbor yields zero option",
+			m: Map{Rooms: map[Pos]*Room{
+				{X: 0, Y: 0}: {NWall: Wall{Type: WallDoor}},
+			}},
+			pos:  Pos{X: 0, Y: 0},
+			want: PossibleMoves{},
+		},
+		{
+			name: "hidden door with missing neighbor yields zero option",
+			m: Map{Rooms: map[Pos]*Room{
+				{X: 0, Y: 0}: {NWall: Wall{Type: WallHiddenDoor}},
+			}},
+			pos:  Pos{X: 0, Y: 0},
+			want: PossibleMoves{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.m.GetPossibleMoves(tt.pos); got != tt.want {
+				t.Fatalf("GetPossibleMoves() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

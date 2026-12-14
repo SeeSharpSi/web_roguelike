@@ -27,14 +27,13 @@ func (r *Registry) Join(code, sessionID, username string) (Snapshot, error) {
 		return Snapshot{}, ErrClosed
 	}
 
+	bound := room.participantForSessionLocked(sessionID)
 	if playerID, exists := room.usernameIndex[usernameKey]; exists {
 		member := room.players[playerID]
-		previous := room.participantForSessionLocked(sessionID)
-		changed := false
-		if previous != nil && previous.id != member.id {
-			previous.activeSessionID = ""
-			changed = true
+		if bound != nil && bound.id != member.id {
+			return Snapshot{}, ErrAlreadyInRoom
 		}
+		changed := false
 		if member.activeSessionID != sessionID {
 			member.activeSessionID = sessionID
 			changed = true
@@ -48,6 +47,9 @@ func (r *Registry) Join(code, sessionID, username string) (Snapshot, error) {
 	}
 	if room.status != Lobby {
 		return Snapshot{}, ErrGameStarted
+	}
+	if bound != nil {
+		return Snapshot{}, ErrAlreadyInRoom
 	}
 	if len(room.players) >= MaxPlayers {
 		return Snapshot{}, ErrRoomFull
@@ -66,9 +68,6 @@ func (r *Registry) Join(code, sessionID, username string) (Snapshot, error) {
 		usernameKey:     usernameKey,
 		player:          player,
 		activeSessionID: sessionID,
-	}
-	if previous := room.participantForSessionLocked(sessionID); previous != nil {
-		previous.activeSessionID = ""
 	}
 	room.players[playerID] = member
 	room.usernameIndex[usernameKey] = playerID
@@ -105,6 +104,25 @@ func (r *Registry) Watch(code, sessionID string) (Snapshot, <-chan struct{}, err
 		room.changed = make(chan struct{})
 	}
 	return room.snapshotLocked(viewer), room.changed, nil
+}
+
+// Touch refreshes room activity for the session-bound participant without
+// advancing the revision or notifying watchers.
+func (r *Registry) Touch(code, sessionID string) error {
+	room, err := r.room(code)
+	if err != nil {
+		return err
+	}
+	room.mutex.Lock()
+	defer room.mutex.Unlock()
+	if room.status == Closed {
+		return ErrClosed
+	}
+	if room.participantForSessionLocked(sessionID) == nil {
+		return ErrNotMember
+	}
+	room.lastActivity = time.Now()
+	return nil
 }
 
 // Start transitions a host-owned lobby to active play.
@@ -267,14 +285,23 @@ func (r *Registry) Leave(code, sessionID string) error {
 }
 
 func (room *match) firstPlayerIDLocked() string {
-	var first *participant
+	var firstBound, firstAny *participant
 	for _, member := range room.players {
-		if first == nil || member.usernameKey < first.usernameKey {
-			first = member
+		if firstAny == nil || member.usernameKey < firstAny.usernameKey {
+			firstAny = member
+		}
+		if member.activeSessionID == "" {
+			continue
+		}
+		if firstBound == nil || member.usernameKey < firstBound.usernameKey {
+			firstBound = member
 		}
 	}
-	if first == nil {
+	if firstBound != nil {
+		return firstBound.id
+	}
+	if firstAny == nil {
 		return ""
 	}
-	return first.id
+	return firstAny.id
 }

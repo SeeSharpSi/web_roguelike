@@ -17,6 +17,21 @@ func TestGeneratePlayerReproducesWholePlayerFromSeed(t *testing.T) {
 	}
 }
 
+func TestGeneratePlayerResetsPositionFromSeed(t *testing.T) {
+	fresh := Player{}
+	fresh.Generate_player(rand.New(rand.NewPCG(59, 83)))
+
+	reused := Player{Position: Pos{X: 4, Y: 9}}
+	reused.Generate_player(rand.New(rand.NewPCG(59, 83)))
+
+	if reused.Position != (Pos{}) {
+		t.Fatalf("regenerated player position = %+v, want zero", reused.Position)
+	}
+	if reused != fresh {
+		t.Fatalf("regenerated player differs from fresh player: reused=%+v fresh=%+v", reused, fresh)
+	}
+}
+
 func TestGeneratePlayerProducesValidVariedCharacters(t *testing.T) {
 	const generations = 2048
 	rng := rand.New(rand.NewPCG(101, 203))

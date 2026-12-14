@@ -73,16 +73,75 @@ async (page) => {
           text: row.textContent || "",
         }))
         .sort((left, right) => left.id.localeCompare(right.id));
+      const cells = Array.from(state.querySelectorAll(".room-cell"), (cell) => ({
+        x: Number(cell.getAttribute("data-x")),
+        y: Number(cell.getAttribute("data-y")),
+        charted: cell.classList.contains("charted-room"),
+        uncharted: cell.classList.contains("uncharted-room"),
+        viewer: cell.classList.contains("viewer-position"),
+      })).sort((left, right) => left.y - right.y || left.x - right.x);
+      const walls = Array.from(state.querySelectorAll(".map-wall"), (line) => ({
+        type: line.getAttribute("data-wall-type") || "",
+        x: Number(line.getAttribute("data-x")),
+        y: Number(line.getAttribute("data-y")),
+        stroke: line.getAttribute("stroke") || "",
+        geometry: [
+          line.getAttribute("x1"),
+          line.getAttribute("y1"),
+          line.getAttribute("x2"),
+          line.getAttribute("y2"),
+        ].join(","),
+      })).sort(
+        (left, right) =>
+          left.type.localeCompare(right.type) ||
+          left.x - right.x ||
+          left.y - right.y ||
+          left.geometry.localeCompare(right.geometry),
+      );
+      const markers = Array.from(
+        state.querySelectorAll(
+          ".map-marker[data-player-id], .map-marker-accessible-player[data-player-id], .map-marker-group-badge",
+        ),
+        (marker) => {
+          const cell = marker.closest(".room-cell");
+          return {
+            id: marker.getAttribute("data-player-id") || "",
+            x: cell ? Number(cell.getAttribute("data-x")) : -1,
+            y: cell ? Number(cell.getAttribute("data-y")) : -1,
+            kind: marker.classList.contains("map-marker-accessible-player")
+              ? "group-player"
+              : marker.classList.contains("map-marker-group-badge")
+                ? "group"
+                : marker.classList.contains("viewer-marker")
+                  ? "viewer"
+                  : "crew",
+            label: (marker.querySelector(".map-marker-label")?.textContent || marker.textContent || "").trim(),
+          };
+        },
+      ).sort(
+        (left, right) =>
+          left.id.localeCompare(right.id) ||
+          left.kind.localeCompare(right.kind) ||
+          left.x - right.x ||
+          left.y - right.y ||
+          left.label.localeCompare(right.label),
+      );
+      const viewerCell = cells.find((cell) => cell.viewer);
       return {
         code: state.getAttribute("data-room-code"),
         status: state.getAttribute("data-status"),
         revision: state.getAttribute("data-revision"),
+        currentRoom: state.getAttribute("data-current-room") || "",
         players,
         map: {
           gridStyle: grid ? grid.getAttribute("style") || "" : "",
-          cells: Array.from(state.querySelectorAll(".room-cell"), (cell) =>
-            cell.getAttribute("style") || "",
-          ),
+          cellCount: cells.length,
+          chartedCount: cells.filter((cell) => cell.charted).length,
+          unchartedCount: cells.filter((cell) => cell.uncharted).length,
+          cells,
+          viewerCell: viewerCell ? `${viewerCell.x},${viewerCell.y}` : "",
+          walls,
+          markers,
         },
       };
     });
@@ -111,19 +170,176 @@ async (page) => {
           text: row.textContent || "",
         }))
         .sort((left, right) => left.id.localeCompare(right.id));
+      const cells = Array.from(state.querySelectorAll(".room-cell"), (cell) => ({
+        x: Number(cell.getAttribute("data-x")),
+        y: Number(cell.getAttribute("data-y")),
+        charted: cell.classList.contains("charted-room"),
+        uncharted: cell.classList.contains("uncharted-room"),
+        viewer: cell.classList.contains("viewer-position"),
+      })).sort((left, right) => left.y - right.y || left.x - right.x);
+      const walls = Array.from(state.querySelectorAll(".map-wall"), (line) => ({
+        type: line.getAttribute("data-wall-type") || "",
+        x: Number(line.getAttribute("data-x")),
+        y: Number(line.getAttribute("data-y")),
+        stroke: line.getAttribute("stroke") || "",
+        geometry: [
+          line.getAttribute("x1"),
+          line.getAttribute("y1"),
+          line.getAttribute("x2"),
+          line.getAttribute("y2"),
+        ].join(","),
+      })).sort(
+        (left, right) =>
+          left.type.localeCompare(right.type) ||
+          left.x - right.x ||
+          left.y - right.y ||
+          left.geometry.localeCompare(right.geometry),
+      );
+      const markers = Array.from(
+        state.querySelectorAll(
+          ".map-marker[data-player-id], .map-marker-accessible-player[data-player-id], .map-marker-group-badge",
+        ),
+        (marker) => {
+          const cell = marker.closest(".room-cell");
+          return {
+            id: marker.getAttribute("data-player-id") || "",
+            x: cell ? Number(cell.getAttribute("data-x")) : -1,
+            y: cell ? Number(cell.getAttribute("data-y")) : -1,
+            kind: marker.classList.contains("map-marker-accessible-player")
+              ? "group-player"
+              : marker.classList.contains("map-marker-group-badge")
+                ? "group"
+                : marker.classList.contains("viewer-marker")
+                  ? "viewer"
+                  : "crew",
+            label: (marker.querySelector(".map-marker-label")?.textContent || marker.textContent || "").trim(),
+          };
+        },
+      ).sort(
+        (left, right) =>
+          left.id.localeCompare(right.id) ||
+          left.kind.localeCompare(right.kind) ||
+          left.x - right.x ||
+          left.y - right.y ||
+          left.label.localeCompare(right.label),
+      );
+      const viewerCell = cells.find((cell) => cell.viewer);
       return {
         code: state.getAttribute("data-room-code"),
         status: state.getAttribute("data-status"),
         revision: state.getAttribute("data-revision"),
+        currentRoom: state.getAttribute("data-current-room") || "",
         players,
         map: {
           gridStyle: grid ? grid.getAttribute("style") || "" : "",
-          cells: Array.from(state.querySelectorAll(".room-cell"), (cell) =>
-            cell.getAttribute("style") || "",
-          ),
+          cellCount: cells.length,
+          chartedCount: cells.filter((cell) => cell.charted).length,
+          unchartedCount: cells.filter((cell) => cell.uncharted).length,
+          cells,
+          viewerCell: viewerCell ? `${viewerCell.x},${viewerCell.y}` : "",
+          walls,
+          markers,
         },
       };
     }, markup);
+  }
+
+  function mapStructure(snapshot) {
+    const map = snapshot.map || {};
+    return {
+      gridStyle: map.gridStyle || "",
+      cellCount: map.cellCount || 0,
+      chartedCount: map.chartedCount || 0,
+      unchartedCount: map.unchartedCount || 0,
+      cells: (map.cells || []).map(({ x, y, charted, uncharted }) => ({ x, y, charted, uncharted })),
+      walls: map.walls || [],
+    };
+  }
+
+  function markerPositions(snapshot) {
+    return (snapshot.map.markers || [])
+      .filter((marker) => marker.id)
+      .map(({ id, x, y }) => ({ id, x, y }))
+      .sort(
+        (left, right) =>
+          left.id.localeCompare(right.id) || left.x - right.x || left.y - right.y,
+      );
+  }
+
+  function assertMarkersMatchRoster(snapshot, step) {
+    const actual = markerPositions(snapshot);
+    const expected = snapshot.players
+      .map((player) => ({ id: player.id, x: Number(player.x), y: Number(player.y) }))
+      .sort(
+        (left, right) =>
+          left.id.localeCompare(right.id) || left.x - right.x || left.y - right.y,
+      );
+    assert(
+      JSON.stringify(actual) === JSON.stringify(expected),
+      step,
+      `map markers do not match roster positions: markers=${JSON.stringify(actual)}, roster=${JSON.stringify(expected)}`,
+    );
+  }
+
+  function wallKey(wall) {
+    return `${wall.type}:${wall.x}:${wall.y}:${wall.stroke}:${wall.geometry}`;
+  }
+
+  function assertMapRenderSnapshot(snapshot, step) {
+    const map = snapshot.map || {};
+    const gridStyle = String(map.gridStyle || "");
+    const columns = gridStyle.match(/grid-template-columns:\s*repeat\((\d+),/);
+    const rows = gridStyle.match(/grid-template-rows:\s*repeat\((\d+),/);
+    assert(
+      Boolean(columns && rows),
+      step,
+      `map grid dimensions missing from inline style: ${JSON.stringify(gridStyle)}`,
+    );
+    const width = Number(columns[1]);
+    const length = Number(rows[1]);
+    assert(
+      Number.isInteger(width) && width > 0 && Number.isInteger(length) && length > 0,
+      step,
+      `map grid dimensions are invalid: width=${columns[1]}, length=${rows[1]}`,
+    );
+    assert(
+      map.cellCount === width * length && Array.isArray(map.cells) && map.cells.length === map.cellCount,
+      step,
+      `map room cells do not match grid dimensions ${width}x${length}: ${JSON.stringify(mapStructure(snapshot))}`,
+    );
+    assert(
+      map.chartedCount > 0 &&
+        map.chartedCount <= map.cellCount &&
+        map.chartedCount + map.unchartedCount === map.cellCount,
+      step,
+      `map charted/uncharted room counts are inconsistent: charted=${map.chartedCount}, uncharted=${map.unchartedCount}, cells=${map.cellCount}`,
+    );
+    const viewerCell = map.cells.find((cell) => cell.viewer);
+    assert(
+      Boolean(viewerCell) && viewerCell.charted,
+      step,
+      `charted viewer-position cell missing from map: ${JSON.stringify({ viewerCell: map.viewerCell, chartedCount: map.chartedCount })}`,
+    );
+    assert(
+      Array.isArray(map.markers) && map.markers.length > 0,
+      step,
+      "map has no player markers",
+    );
+    assert(
+      map.markers.some((marker) => marker.kind === "viewer" && marker.id),
+      step,
+      `map has no viewer marker: ${JSON.stringify(map.markers)}`,
+    );
+    for (const wall of map.walls || []) {
+      assert(
+        typeof wall.type === "string" && wall.type.length > 0 &&
+          Number.isInteger(wall.x) && Number.isInteger(wall.y) &&
+          typeof wall.stroke === "string" && wall.stroke.length > 0 &&
+          typeof wall.geometry === "string" && wall.geometry.length > 0,
+        step,
+        `visible SVG wall line has incomplete geometry/type/stroke: ${JSON.stringify(wall)}`,
+      );
+    }
   }
 
   function playerByID(snapshot, id) {
@@ -171,13 +387,8 @@ async (page) => {
     await waitForRoom(page, { code: primaryCode, status: "lobby", playerCount: 1 }, "Create host room");
     const hostID = initialHost.players[0] && initialHost.players[0].id;
     assert(Boolean(hostID), "Create host room", "host roster row has no player ID");
-    assert(initialHost.map.cells.length > 0, "Create host room", "map has no room cells");
-    assert(
-      /grid-template-columns/.test(initialHost.map.gridStyle) &&
-        /grid-template-rows/.test(initialHost.map.gridStyle),
-      "Create host room",
-      "map grid dimensions missing from inline style",
-    );
+    assertMapRenderSnapshot(initialHost, "Create host room");
+    assertMarkersMatchRoster(initialHost, "Create host room");
     const originalCookies = await page.context().cookies(baseURL);
     assert(originalCookies.length > 0, "Capture original session", "host session has no cookies");
     const originalCookieValues = originalCookies.map(({ name, value }) => ({ name, value }));
@@ -201,6 +412,9 @@ async (page) => {
       .waitFor({ state: "attached", timeout });
     await waitForRoom(page, { code: primaryCode, status: "lobby", playerCount: 2 }, "Host roster SSE update");
     const peerSnapshot = await visibleSnapshot(peer.page);
+    const hostAfterJoin = await visibleSnapshot(page);
+    assertMapRenderSnapshot(peerSnapshot, "Join primary room");
+    assertMapRenderSnapshot(hostAfterJoin, "Host roster SSE update");
     const joinedIDs = peerSnapshot.players.map((player) => player.id);
     assert(new Set(joinedIDs).size === 2, "Join primary room", "duplicate roster player IDs found");
     assert(joinedIDs.includes(hostID), "Join primary room", "host ID missing from peer roster");
@@ -227,11 +441,30 @@ async (page) => {
       "generated character name unexpectedly matches Scout login username",
     );
     assert(
-      JSON.stringify(peerSnapshot.map) === JSON.stringify(initialHost.map),
+      JSON.stringify(mapStructure(peerSnapshot)) === JSON.stringify(mapStructure(initialHost)),
       "Join primary room",
-      "peer sees a different map wall signature or grid dimensions",
+      "peer sees different map charting, visible walls, or grid dimensions",
     );
-    mark(`Independent Scout login joined as character ${scoutPlayer.name}; host SSE update showed two players and identical map`);
+    assert(
+      JSON.stringify(mapStructure(hostAfterJoin)) === JSON.stringify(mapStructure(peerSnapshot)),
+      "Host roster SSE update",
+      "host and peer map charting or visible walls differ after Scout joined",
+    );
+    assert(
+      JSON.stringify(markerPositions(hostAfterJoin)) === JSON.stringify(markerPositions(peerSnapshot)),
+      "Join primary room",
+      `host and peer map marker IDs/positions differ: host=${JSON.stringify(markerPositions(hostAfterJoin))}, peer=${JSON.stringify(markerPositions(peerSnapshot))}`,
+    );
+    assertMarkersMatchRoster(peerSnapshot, "Join primary room");
+    assertMarkersMatchRoster(hostAfterJoin, "Host roster SSE update");
+    const hostViewerMarker = hostAfterJoin.map.markers.find((marker) => marker.kind === "viewer");
+    const peerViewerMarker = peerSnapshot.map.markers.find((marker) => marker.kind === "viewer");
+    assert(
+      hostViewerMarker?.id === hostID && peerViewerMarker?.id === scoutPlayer.id,
+      "Join primary room",
+      `viewer markers do not follow each viewer: host=${JSON.stringify(hostViewerMarker)}, peer=${JSON.stringify(peerViewerMarker)}`,
+    );
+    mark(`Independent Scout login joined as character ${scoutPlayer.name}; host SSE update showed two players, matching charted map and walls, and markers for both players`);
 
     // 3. Create another room with same username; room identity and state remain isolated.
     const isolated = await newIndependentPage();
@@ -257,6 +490,8 @@ async (page) => {
     );
     const isolatedID = isolatedInitial.players[0] && isolatedInitial.players[0].id;
     assert(Boolean(isolatedID) && isolatedID !== hostID, "Create isolated room", "player ID was not isolated");
+    assertMapRenderSnapshot(isolatedInitial, "Create isolated room");
+    assertMarkersMatchRoster(isolatedInitial, "Create isolated room");
     mark("Same username created separate lobby with distinct code and player ID");
 
     // 4. Start room, observe peer SSE updates, and move or verify rejected invalid direction.
@@ -317,6 +552,7 @@ async (page) => {
         throw new Error(`Peer move SSE update: host position did not update (${error.message})`);
       });
       const afterMove = await visibleSnapshot(page);
+      assertMapRenderSnapshot(afterMove, "Move host player");
       const movedHost = playerByID(afterMove, hostID);
       assert(
         Number(movedHost.x) === expectedX && Number(movedHost.y) === expectedY,
@@ -324,15 +560,37 @@ async (page) => {
         `expected (${expectedX},${expectedY}), got (${movedHost.x},${movedHost.y})`,
       );
       const peerAfterMove = await visibleSnapshot(peer.page);
+      assertMapRenderSnapshot(peerAfterMove, "Peer observes movement");
       assert(
-        JSON.stringify(peerAfterMove.map) === JSON.stringify(initialHost.map),
+        JSON.stringify(mapStructure(peerAfterMove)) === JSON.stringify(mapStructure(afterMove)),
         "Peer observes movement",
-        "shared map wall signature changed during movement",
+        `host and peer charted map or visible walls differ after movement: host=${JSON.stringify(mapStructure(afterMove))}, peer=${JSON.stringify(mapStructure(peerAfterMove))}`,
       );
       assert(
-        JSON.stringify(afterMove.map) === JSON.stringify(initialHost.map),
+        JSON.stringify(markerPositions(peerAfterMove)) === JSON.stringify(markerPositions(afterMove)),
+        "Peer observes movement",
+        `host and peer map marker IDs/positions differ after movement: host=${JSON.stringify(markerPositions(afterMove))}, peer=${JSON.stringify(markerPositions(peerAfterMove))}`,
+      );
+      assertMarkersMatchRoster(afterMove, "Move host player");
+      assertMarkersMatchRoster(peerAfterMove, "Peer observes movement");
+      assert(
+        afterMove.map.gridStyle === initialHost.map.gridStyle &&
+          afterMove.map.cellCount === initialHost.map.cellCount &&
+          afterMove.map.chartedCount > activeBeforeMove.map.chartedCount,
         "Move host player",
-        "map wall signature changed during movement",
+        `map charting or dimensions did not expand as expected: before=${activeBeforeMove.map.chartedCount}, after=${afterMove.map.chartedCount}, initialCells=${initialHost.map.cellCount}, afterCells=${afterMove.map.cellCount}`,
+      );
+      assert(
+        afterMove.currentRoom !== activeBeforeMove.currentRoom,
+        "Move host player",
+        `current-room coordinate did not change after movement: ${JSON.stringify(afterMove.currentRoom)}`,
+      );
+      const afterWallKeys = new Set(afterMove.map.walls.map(wallKey));
+      const missingWalls = initialHost.map.walls.filter((wall) => !afterWallKeys.has(wallKey(wall)));
+      assert(
+        missingWalls.length === 0,
+        "Move host player",
+        `previously visible SVG walls disappeared during movement: ${JSON.stringify(missingWalls)}`,
       );
       movement = {
         result: "moved",
@@ -340,7 +598,7 @@ async (page) => {
         from: playerStats(hostBeforeMove),
         to: playerStats(movedHost),
       };
-      mark(`Host moved ${availableDirection}; peer SSE update observed position and map stayed stable`);
+      mark(`Host moved ${availableDirection}; peer SSE update observed position, matching charted map/walls, and markers`);
     } else {
       const response = await page.context().request.post(`${baseURL}/rooms/${primaryCode}/actions`, {
         form: { direction: "invalid-direction" },
@@ -403,7 +661,9 @@ async (page) => {
       movement.to,
       "Load original host browser",
     );
+    assertMarkersMatchRoster(originalBrowserSnapshot, "Load original host browser");
 
+    const beforeActiveReconnect = await visibleSnapshot(page);
     await page.context().clearCookies();
     const reconnectButton = await fillHomeJoin(page, ` ${primaryCode.toLowerCase()} `, " cAsSiAn ");
     await submitAndWaitForNavigation(page, reconnectButton, "Reconnect host in active room");
@@ -413,9 +673,10 @@ async (page) => {
     assert(Boolean(reconnectedHost), "Reconnect active host", "original host player ID was not recovered");
     assertSameStats(reconnectedHost, movement.to, "Reconnect active host");
     assert(
-      JSON.stringify(reconnectedActive.map) === JSON.stringify(initialHost.map),
+      JSON.stringify(reconnectedActive.map) === JSON.stringify(beforeActiveReconnect.map) &&
+        reconnectedActive.currentRoom === beforeActiveReconnect.currentRoom,
       "Reconnect active host",
-      "map changed across reconnect",
+      `map charting, walls, markers, or current room changed across reconnect: before=${JSON.stringify(beforeActiveReconnect.map)}, after=${JSON.stringify(reconnectedActive.map)}, beforeRoom=${JSON.stringify(beforeActiveReconnect.currentRoom)}, afterRoom=${JSON.stringify(reconnectedActive.currentRoom)}`,
     );
     assert(reconnectedActive.players.length === 2, "Reconnect active host", "reconnect duplicated a participant");
     const replacementCookies = await page.context().cookies(baseURL);
@@ -481,6 +742,7 @@ async (page) => {
       { code: primaryCode, status: "finished", playerCount: 2 },
       "Peer observes finished game",
     );
+    const beforeFinishedReconnect = await visibleSnapshot(page);
     await page.context().clearCookies();
     const finishedReconnectButton = await fillHomeJoin(page, primaryCode, "Cassian");
     await submitAndWaitForNavigation(page, finishedReconnectButton, "Reconnect host in finished room");
@@ -494,9 +756,10 @@ async (page) => {
     assert(Boolean(finishedHost), "Reconnect finished host", "original host ID missing in finished room");
     assertSameStats(finishedHost, hostBeforeFinish, "Reconnect finished host");
     assert(
-      JSON.stringify(finishedReconnect.map) === JSON.stringify(initialHost.map),
+      JSON.stringify(finishedReconnect.map) === JSON.stringify(beforeFinishedReconnect.map) &&
+        finishedReconnect.currentRoom === beforeFinishedReconnect.currentRoom,
       "Reconnect finished host",
-      "finished room map changed across reconnect",
+      `finished room map charting, walls, markers, or current room changed across reconnect: before=${JSON.stringify(beforeFinishedReconnect.map)}, after=${JSON.stringify(finishedReconnect.map)}`,
     );
     mark("Peer observed finished status; host reconnected to finished room with same ID and stats");
 
@@ -507,6 +770,12 @@ async (page) => {
     await waitForRoom(peer.page, { code: primaryCode, status: "finished", playerCount: 1 }, "Peer observes host leave");
     const afterHostLeave = await visibleSnapshot(peer.page);
     assert(!afterHostLeave.players.some((player) => player.id === hostID), "Host leaves room", "host still present in roster");
+    assert(
+      !afterHostLeave.map.markers.some((marker) => marker.id === hostID),
+      "Host leaves room",
+      "host marker still present on map after leaving",
+    );
+    assertMarkersMatchRoster(afterHostLeave, "Host leaves room");
     const remainingPeer = afterHostLeave.players[0];
     assert(Boolean(remainingPeer) && /Host/.test(remainingPeer.text), "Host transfer", "remaining peer lacks host indicator");
     assert(

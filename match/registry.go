@@ -24,6 +24,9 @@ const (
 	Closed   Status = "closed"
 
 	MaxPlayers = 8
+
+	MaxRooms           = 500
+	MaxRoomsPerSession = 20
 )
 
 var (
@@ -36,6 +39,8 @@ var (
 	ErrNotActive       = errors.New("game is not active")
 	ErrInvalidMove     = errors.New("invalid or blocked move")
 	ErrClosed          = errors.New("room is closed")
+	ErrAlreadyInRoom   = errors.New("session already controls another player in this room")
+	ErrRoomLimit       = errors.New("room limit reached")
 )
 
 type ParticipantView struct {
@@ -61,16 +66,17 @@ type Registry struct {
 }
 
 type match struct {
-	mutex         sync.Mutex
-	changed       chan struct{}
-	code          string
-	status        Status
-	hostPlayerID  string
-	players       map[string]*participant
-	usernameIndex map[string]string
-	world         game.Map
-	revision      uint64
-	lastActivity  time.Time
+	mutex          sync.Mutex
+	changed        chan struct{}
+	code           string
+	ownerSessionID string
+	status         Status
+	hostPlayerID   string
+	players        map[string]*participant
+	usernameIndex  map[string]string
+	world          game.Map
+	revision       uint64
+	lastActivity   time.Time
 }
 
 type participant struct {
@@ -182,21 +188,37 @@ func (r *Registry) Create(sessionID, username string) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("generate room code: %w", err)
 		}
 		room := &match{
-			code:          code,
-			changed:       make(chan struct{}),
-			status:        Lobby,
-			hostPlayerID:  playerID,
-			players:       map[string]*participant{playerID: member},
-			usernameIndex: map[string]string{usernameKey: playerID},
-			world:         world,
-			revision:      1,
-			lastActivity:  now,
+			code:           code,
+			ownerSessionID: sessionID,
+			changed:        make(chan struct{}),
+			status:         Lobby,
+			hostPlayerID:   playerID,
+			players:        map[string]*participant{playerID: member},
+			usernameIndex:  map[string]string{usernameKey: playerID},
+			world:          world,
+			revision:       1,
+			lastActivity:   now,
 		}
 
 		r.mutex.Lock()
 		if _, collision := r.rooms[code]; collision {
 			r.mutex.Unlock()
 			continue
+		}
+		if len(r.rooms) >= MaxRooms {
+			r.mutex.Unlock()
+			return Snapshot{}, ErrRoomLimit
+		}
+		owned := 0
+		for _, existing := range r.rooms {
+			if existing.ownerSessionID != sessionID {
+				continue
+			}
+			owned++
+			if owned >= MaxRoomsPerSession {
+				r.mutex.Unlock()
+				return Snapshot{}, ErrRoomLimit
+			}
 		}
 		r.rooms[code] = room
 		r.mutex.Unlock()
@@ -240,10 +262,14 @@ func (room *match) snapshotLocked(viewer *participant) Snapshot {
 		return ordered[i].usernameKey < ordered[j].usernameKey
 	})
 	for _, member := range ordered {
+		player := member.player
+		if member.id != viewer.id {
+			player.Role = ""
+		}
 		players = append(players, ParticipantView{
 			ID:       member.id,
 			Username: member.username,
-			Player:   member.player,
+			Player:   player,
 		})
 	}
 	return Snapshot{

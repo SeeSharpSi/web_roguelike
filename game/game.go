@@ -51,6 +51,7 @@ type Wall struct {
 
 func (p *Player) Generate_player(rngs ...*rand.Rand) {
 	rng := generationRand(rngs...)
+	p.Position = Pos{}
 	p.Name = characterNames[rng.IntN(len(characterNames))]
 	p.Alive = true
 	p.Health = 83 + rng.IntN(18)
@@ -66,11 +67,6 @@ func generationRand(rngs ...*rand.Rand) *rand.Rand {
 	return rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
 }
 
-func randomWall(rng *rand.Rand) Wall {
-	types := []WallType{WallEmpty, WallDoor, WallHiddenDoor, WallIndestructible, WallDestructible}
-	return newWall(types[rng.IntN(len(types))], rng)
-}
-
 func newWall(wallType WallType, rng *rand.Rand) Wall {
 	wall := Wall{Type: wallType}
 	if wallType == WallDestructible {
@@ -81,11 +77,25 @@ func newWall(wallType WallType, rng *rand.Rand) Wall {
 
 func (r *Room) Generate_room(rngs ...*rand.Rand) {
 	rng := generationRand(rngs...)
-	r.NWall = randomWall(rng)
-	r.SWall = randomWall(rng)
-	r.EWall = randomWall(rng)
-	r.WWall = randomWall(rng)
+	// Walls are ordered clockwise so a special wall's endpoint-adjacent sides are its neighbors.
+	walls := [4]*Wall{&r.NWall, &r.EWall, &r.SWall, &r.WWall}
+	for _, wall := range walls {
+		*wall = newWall(randomNonSpecialWallType(rng), rng)
+	}
+	if side := rng.IntN(len(walls) + 1); side < len(walls) {
+		specialTypes := []WallType{WallDoor, WallHiddenDoor, WallDestructible}
+		*walls[side] = newWall(specialTypes[rng.IntN(len(specialTypes))], rng)
+		*walls[(side+1)%len(walls)] = newWall(WallIndestructible, rng)
+		*walls[(side+len(walls)-1)%len(walls)] = newWall(WallIndestructible, rng)
+	}
 	r.Items = randomItems(rng)
+}
+
+func randomNonSpecialWallType(rng *rand.Rand) WallType {
+	if rng.IntN(2) == 0 {
+		return WallEmpty
+	}
+	return WallIndestructible
 }
 
 func treeEdge(parent map[Pos]Pos, first Pos, second Pos) bool {
@@ -296,7 +306,7 @@ func (m *Map) Generate_map(rngs ...*rand.Rand) {
 	//   - Perimeter walls do not count toward limits.
 	limits := map[WallType]int{WallDoor: 2, WallHiddenDoor: 2, WallDestructible: 5}
 	counts := make(map[WallType]int)
-	passages := []WallType{WallEmpty, WallDoor, WallDestructible}
+	passages := []WallType{WallEmpty, WallDoor}
 	wallTypes := []WallType{WallEmpty, WallDoor, WallHiddenDoor, WallIndestructible, WallDestructible}
 	interiorEdgeCount := (m.Width-1)*m.Length + m.Width*(m.Length-1)
 	specialWallBudget := limits[WallDoor] + limits[WallHiddenDoor] + limits[WallDestructible]

@@ -5,6 +5,7 @@
 	let rosterScrollRoomCode = "";
 	let storedCrewsScrollTop = 0;
 	let leavingRoom = false;
+	let recoveryReloadTimer = null;
 	const movementFormIDs = new Set(["move-north", "move-south", "move-east", "move-west"]);
 	let movementAvailability = null;
 
@@ -62,14 +63,58 @@
 		return "/rooms/" + encodeURIComponent(code);
 	}
 
+	function cancelRecoveryReload() {
+		if (recoveryReloadTimer !== null) {
+			clearTimeout(recoveryReloadTimer);
+			recoveryReloadTimer = null;
+		}
+	}
+
 	function navigateToRoom(code) {
 		if (leavingRoom) {
 			return;
 		}
 		const path = roomPath(code);
 		if (path) {
+			cancelRecoveryReload();
 			window.location.assign(path);
 		}
+	}
+
+	function responseHeader(ctx, name) {
+		const headers = ctx.response && (ctx.response.headers || ctx.response.raw?.headers);
+		if (!headers) {
+			return "";
+		}
+		if (typeof headers.get === "function") {
+			return headers.get(name) || "";
+		}
+		const lowerName = name.toLowerCase();
+		for (const key of Object.keys(headers)) {
+			if (key.toLowerCase() === lowerName) {
+				return String(headers[key] || "");
+			}
+		}
+		return "";
+	}
+
+	function scheduleRoomRecoveryReload() {
+		if (recoveryReloadTimer !== null || leavingRoom) {
+			return;
+		}
+		const source = document.getElementById("room-events");
+		const state = roomState();
+		const code = state?.dataset.roomCode || source?.dataset.roomCode || "";
+		if (!roomPath(code)) {
+			return;
+		}
+		recoveryReloadTimer = setTimeout(function () {
+			recoveryReloadTimer = null;
+			if (leavingRoom || !roomState()) {
+				return;
+			}
+			window.location.reload();
+		}, 1000);
 	}
 
 	function isCurrentRoomLeaveSubmission(event) {
@@ -111,19 +156,45 @@
 		}
 
 		const status = ctx.response && (ctx.response.status || ctx.response.raw?.status);
+		const contentType = responseHeader(ctx, "Content-Type");
 		if ([401, 404, 410].includes(status)) {
 			navigateToRoom(roomState()?.dataset.roomCode || ctx.sourceElement.dataset.roomCode);
 			event.preventDefault();
+			return;
+		}
+		const isEventStream = /text\/event-stream/i.test(contentType);
+		if (status >= 400 || !isEventStream) {
+			event.preventDefault();
+			scheduleRoomRecoveryReload();
 		}
 	});
 
 	document.addEventListener("htmx:sse:error", function (event) {
 		const source = document.getElementById("room-events");
-		const status = event.detail && event.detail.status;
-		if (!source || event.target !== source || ![401, 404, 410].includes(status)) {
+		if (!source || event.target !== source) {
 			return;
 		}
-		navigateToRoom(roomState()?.dataset.roomCode || source.dataset.roomCode);
+		const detail = event.detail || {};
+		const status = detail.status;
+		if ([401, 404, 410].includes(status)) {
+			navigateToRoom(roomState()?.dataset.roomCode || source.dataset.roomCode);
+			return;
+		}
+		const connection = detail.connection;
+		if (!connection || (connection.attempt ?? 0) === 0) {
+			scheduleRoomRecoveryReload();
+		}
+	});
+
+	document.addEventListener("htmx:sse:after:connection", function (event) {
+		const source = document.getElementById("room-events");
+		if (!source || event.target !== source) {
+			return;
+		}
+		const status = event.detail && event.detail.connection && event.detail.connection.status;
+		if (status === 200) {
+			cancelRecoveryReload();
+		}
 	});
 
 	document.addEventListener("room-redirect", function (event) {
@@ -159,15 +230,17 @@
 		}
 
 		const incoming = incomingRoomState(ctx.text);
-		const incomingRevision = revisionValue(incoming?.dataset.revision);
+		if (!incoming) {
+			event.preventDefault();
+			return;
+		}
+		const incomingRevision = revisionValue(incoming.dataset.revision);
 		const currentRevision = revisionValue(state.dataset.revision);
 		if (incomingRevision !== null && currentRevision !== null && incomingRevision < currentRevision) {
 			event.preventDefault();
 			return;
 		}
-		if (incoming) {
-			movementAvailability = movementAvailabilityFrom(incoming);
-		}
+		movementAvailability = movementAvailabilityFrom(incoming);
 
 		const roomCode = state.dataset.roomCode || "";
 		if (roomCode !== rosterScrollRoomCode) {

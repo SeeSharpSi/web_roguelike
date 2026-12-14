@@ -3,11 +3,19 @@ package session
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
 	"time"
 )
+
+// MaxSessions is the maximum number of live sessions tracked by a Manager.
+const MaxSessions = 10000
+
+// ErrSessionLimit is returned when a new session cannot be created because the
+// manager has reached its configured session limit.
+var ErrSessionLimit = errors.New("session limit reached")
 
 // Session identifies a browser session without storing gameplay state.
 type Session struct {
@@ -17,14 +25,16 @@ type Session struct {
 
 // Manager handles the creation, storage, and retrieval of sessions.
 type Manager struct {
-	sessions map[string]*Session
-	mutex    sync.Mutex
+	sessions    map[string]*Session
+	mutex       sync.Mutex
+	maxSessions int
 }
 
 // NewManager creates a new session manager.
 func NewManager() *Manager {
 	return &Manager{
-		sessions: make(map[string]*Session),
+		sessions:    make(map[string]*Session),
+		maxSessions: MaxSessions,
 	}
 }
 
@@ -47,6 +57,17 @@ func (m *Manager) createSession() (*Session, error) {
 		now := time.Now()
 
 		m.mutex.Lock()
+		if m.sessions == nil {
+			m.sessions = make(map[string]*Session)
+		}
+		limit := m.maxSessions
+		if limit <= 0 {
+			limit = MaxSessions
+		}
+		if len(m.sessions) >= limit {
+			m.mutex.Unlock()
+			return nil, ErrSessionLimit
+		}
 		if _, exists := m.sessions[id]; exists {
 			m.mutex.Unlock()
 			continue
@@ -59,7 +80,7 @@ func (m *Manager) createSession() (*Session, error) {
 	}
 }
 
-// GetSession retrieves a session by its ID.
+// GetSession retrieves a session by its ID and refreshes its idle timestamp.
 func (m *Manager) GetSession(id string) *Session {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -68,6 +89,18 @@ func (m *Manager) GetSession(id string) *Session {
 		return nil
 	}
 	session.LastAccessed = time.Now()
+	copy := *session
+	return &copy
+}
+
+// PeekSession retrieves a session by its ID without refreshing its idle timestamp.
+func (m *Manager) PeekSession(id string) *Session {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	session, ok := m.sessions[id]
+	if !ok {
+		return nil
+	}
 	copy := *session
 	return &copy
 }

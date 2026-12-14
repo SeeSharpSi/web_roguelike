@@ -227,7 +227,7 @@ func TestConcurrentDistinctJoinsRespectPlayerLimit(t *testing.T) {
 	}
 }
 
-func TestSessionRebindingRetainsPreviousPlayer(t *testing.T) {
+func TestSessionCannotSwitchParticipantsInSameRoom(t *testing.T) {
 	registry := match.NewRegistry()
 	originalSession := "shared-session"
 	original, err := registry.Create(originalSession, "First Name")
@@ -235,42 +235,134 @@ func TestSessionRebindingRetainsPreviousPlayer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	current, err := registry.Join(original.Code, originalSession, "Different Name")
+	if _, err := registry.Join(original.Code, originalSession, "Different Name"); !errors.Is(err, match.ErrAlreadyInRoom) {
+		t.Fatalf("bound session joining existing different username error = %v, want ErrAlreadyInRoom", err)
+	}
+	current, err := registry.Snapshot(original.Code, originalSession)
 	if err != nil {
-		t.Fatalf("same session could not join under a different username: %v", err)
+		t.Fatal(err)
 	}
-	if len(current.Players) != 2 {
-		t.Fatalf("participants after rebind = %d, want original and new participant", len(current.Players))
-	}
-	if current.Viewer.Username != "Different Name" || current.Viewer.ID == original.Viewer.ID {
-		t.Fatalf("current viewer = (%q, %q), want new participant distinct from original (%q)", current.Viewer.Username, current.Viewer.ID, original.Viewer.ID)
+	if len(current.Players) != 1 {
+		t.Fatalf("participants after rejected switch = %d, want 1", len(current.Players))
 	}
 	if current.HostPlayerID != original.Viewer.ID {
-		t.Fatalf("host changed on rebind: got %q, want original player %q", current.HostPlayerID, original.Viewer.ID)
+		t.Fatalf("host changed on rejected switch: got %q, want original player %q", current.HostPlayerID, original.Viewer.ID)
+	}
+	if current.Viewer.ID != original.Viewer.ID {
+		t.Fatalf("viewer ID after rejected switch = %q, want original %q", current.Viewer.ID, original.Viewer.ID)
 	}
 
-	if err := registry.Leave(original.Code, originalSession); err != nil {
-		t.Fatalf("leaving current participant failed: %v", err)
+	if _, err := registry.Join(original.Code, originalSession, "New Ghost Name"); !errors.Is(err, match.ErrAlreadyInRoom) {
+		t.Fatalf("bound session joining new username error = %v, want ErrAlreadyInRoom", err)
 	}
-	if _, err := registry.Snapshot(original.Code, originalSession); !errors.Is(err, match.ErrNotMember) {
-		t.Fatalf("original session remained authorized after leaving current participant: %v", err)
-	}
-
-	reconnected, err := registry.Join(original.Code, "fresh-session", "first name")
+	afterNewName, err := registry.Snapshot(original.Code, originalSession)
 	if err != nil {
-		t.Fatalf("original username could not reconnect: %v", err)
+		t.Fatal(err)
 	}
-	if len(reconnected.Players) != 1 {
-		t.Fatalf("participants after original reconnect = %d, want 1", len(reconnected.Players))
+	if len(afterNewName.Players) != 1 {
+		t.Fatalf("participants after rejected new username = %d, want 1", len(afterNewName.Players))
 	}
-	if reconnected.Viewer.ID != original.Viewer.ID {
-		t.Fatalf("reconnected player ID = %q, want original %q", reconnected.Viewer.ID, original.Viewer.ID)
+	if afterNewName.HostPlayerID != original.Viewer.ID {
+		t.Fatalf("host after rejected new username = %q, want original player %q", afterNewName.HostPlayerID, original.Viewer.ID)
 	}
-	if reconnected.Viewer.Player != original.Viewer.Player {
-		t.Fatalf("reconnected player state = %+v, want original state %+v", reconnected.Viewer.Player, original.Viewer.Player)
+
+	reconnected, err := registry.Join(original.Code, originalSession, "  FIRST name  ")
+	if err != nil {
+		t.Fatalf("idempotent same-username join failed: %v", err)
+	}
+	if reconnected.Viewer.ID != original.Viewer.ID || len(reconnected.Players) != 1 {
+		t.Fatalf("idempotent join changed identity or player count: viewer=%q players=%d", reconnected.Viewer.ID, len(reconnected.Players))
 	}
 	if reconnected.HostPlayerID != original.Viewer.ID {
-		t.Fatalf("host after original reconnect = %q, want original player %q", reconnected.HostPlayerID, original.Viewer.ID)
+		t.Fatalf("host after idempotent join = %q, want original player %q", reconnected.HostPlayerID, original.Viewer.ID)
+	}
+	if reconnected.Revision != original.Revision {
+		t.Fatalf("idempotent join changed revision: got %d, want %d", reconnected.Revision, original.Revision)
+	}
+}
+
+func TestFreshSessionReconnectRevokesPreviousSessionBinding(t *testing.T) {
+	registry := match.NewRegistry()
+	original, err := registry.Create("original-session", "Host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Join(original.Code, "member-session", "Member"); err != nil {
+		t.Fatal(err)
+	}
+
+	reconnected, err := registry.Join(original.Code, "fresh-session", "MEMBER")
+	if err != nil {
+		t.Fatalf("fresh session could not reconnect existing player: %v", err)
+	}
+	if reconnected.Viewer.Username != "Member" {
+		t.Fatalf("reconnected username = %q, want Member", reconnected.Viewer.Username)
+	}
+	if len(reconnected.Players) != 2 {
+		t.Fatalf("participants after reconnect = %d, want 2", len(reconnected.Players))
+	}
+	if _, err := registry.Snapshot(original.Code, "member-session"); !errors.Is(err, match.ErrNotMember) {
+		t.Fatalf("revoked session Snapshot error = %v, want ErrNotMember", err)
+	}
+	if _, err := registry.Snapshot(original.Code, "fresh-session"); err != nil {
+		t.Fatalf("fresh session Snapshot after reconnect failed: %v", err)
+	}
+}
+
+func TestSessionCannotFillRoomWithGhostUsernames(t *testing.T) {
+	registry := match.NewRegistry()
+	room, err := registry.Create("host-session", "Host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < match.MaxPlayers*2; i++ {
+		_, err := registry.Join(room.Code, "host-session", fmt.Sprintf("Ghost %02d", i))
+		if !errors.Is(err, match.ErrAlreadyInRoom) {
+			t.Fatalf("host session ghost join %d error = %v, want ErrAlreadyInRoom", i, err)
+		}
+	}
+	afterGhosts, err := registry.Snapshot(room.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterGhosts.Players) != 1 {
+		t.Fatalf("participants after repeated ghost joins = %d, want 1", len(afterGhosts.Players))
+	}
+	if afterGhosts.Players[0].ID != afterGhosts.Viewer.ID {
+		t.Fatalf("remaining participant = %q, want host %q", afterGhosts.Players[0].ID, afterGhosts.Viewer.ID)
+	}
+	for i := 1; i < match.MaxPlayers; i++ {
+		if _, err := registry.Join(room.Code, fmt.Sprintf("player-session-%02d", i), fmt.Sprintf("Player %02d", i)); err != nil {
+			t.Fatalf("other session join %d after ghost rejections failed: %v", i, err)
+		}
+	}
+	full, err := registry.Snapshot(room.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Players) != match.MaxPlayers {
+		t.Fatalf("participants after other sessions joined = %d, want %d", len(full.Players), match.MaxPlayers)
+	}
+}
+
+func TestSessionBoundInAnotherRoomCanReconnectExistingPlayer(t *testing.T) {
+	registry := match.NewRegistry()
+	if _, err := registry.Create("shared-session", "First Room Host"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := registry.Create("second-room-host", "Second Room Host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconnected, err := registry.Join(second.Code, "shared-session", "second room host")
+	if err != nil {
+		t.Fatalf("session bound only in another room could not reconnect: %v", err)
+	}
+	if reconnected.Viewer.ID != second.Viewer.ID {
+		t.Fatalf("reconnected player ID = %q, want %q", reconnected.Viewer.ID, second.Viewer.ID)
+	}
+	if _, err := registry.Snapshot(second.Code, "second-room-host"); !errors.Is(err, match.ErrNotMember) {
+		t.Fatalf("revoked session Snapshot error = %v, want ErrNotMember", err)
 	}
 }
 
@@ -488,6 +580,131 @@ func TestInvalidUsernamesAreRejected(t *testing.T) {
 	}
 	if _, err := registry.Join(room.Code, "invalid-join", "\t"); !errors.Is(err, match.ErrInvalidUsername) {
 		t.Fatalf("Join with blank username error = %v, want ErrInvalidUsername", err)
+	}
+}
+
+func TestRoomCreationLimitsPerSession(t *testing.T) {
+	registry := match.NewRegistry()
+	codes := make([]string, 0, match.MaxRoomsPerSession)
+	for i := 0; i < match.MaxRoomsPerSession; i++ {
+		room, err := registry.Create("limited-session", fmt.Sprintf("Player %02d", i))
+		if err != nil {
+			t.Fatalf("Create room %d of %d: %v", i+1, match.MaxRoomsPerSession, err)
+		}
+		codes = append(codes, room.Code)
+	}
+	if _, err := registry.Create("limited-session", "Overflow"); !errors.Is(err, match.ErrRoomLimit) {
+		t.Fatalf("Create over per-session room limit error = %v, want ErrRoomLimit", err)
+	}
+	if _, err := registry.Create("other-session", "Other"); err != nil {
+		t.Fatalf("different session could not create room while first session at limit: %v", err)
+	}
+
+	if err := registry.Leave(codes[0], "limited-session"); err != nil {
+		t.Fatalf("Leave room to free slot: %v", err)
+	}
+	if _, err := registry.Create("limited-session", "Replacement"); err != nil {
+		t.Fatalf("Create after leaving a room failed: %v", err)
+	}
+	if _, err := registry.Create("limited-session", "Overflow Again"); !errors.Is(err, match.ErrRoomLimit) {
+		t.Fatalf("Create after refill error = %v, want ErrRoomLimit", err)
+	}
+
+	registry.Cleanup(time.Now().Add(48*time.Hour), time.Hour)
+	if _, err := registry.Create("limited-session", "After Cleanup"); err != nil {
+		t.Fatalf("Create after Cleanup failed: %v", err)
+	}
+}
+
+func TestTouchValidatesMembershipAndDoesNotNotifyWatchers(t *testing.T) {
+	registry := match.NewRegistry()
+	room, err := registry.Create("host-session", "Host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Join(room.Code, "member-session", "Member"); err != nil {
+		t.Fatal(err)
+	}
+	before, changed, err := registry.Watch(room.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.Touch("NOPE99", "host-session"); !errors.Is(err, match.ErrRoomNotFound) {
+		t.Fatalf("Touch missing room error = %v, want ErrRoomNotFound", err)
+	}
+	if err := registry.Touch(room.Code, "stranger"); !errors.Is(err, match.ErrNotMember) {
+		t.Fatalf("Touch stranger error = %v, want ErrNotMember", err)
+	}
+	if err := registry.Touch(room.Code, ""); !errors.Is(err, match.ErrNotMember) {
+		t.Fatalf("Touch empty session error = %v, want ErrNotMember", err)
+	}
+	if err := registry.Touch("  "+strings.ToLower(room.Code)+"  ", "member-session"); err != nil {
+		t.Fatalf("Touch normalized code failed: %v", err)
+	}
+
+	select {
+	case <-changed:
+		t.Fatal("Touch closed the Watch change channel")
+	default:
+	}
+	after, nextChange, err := registry.Watch(room.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != before.Revision {
+		t.Fatalf("Touch changed revision from %d to %d", before.Revision, after.Revision)
+	}
+	if nextChange != changed {
+		t.Fatal("Touch replaced the Watch change channel")
+	}
+}
+
+func TestSnapshotsRedactOtherPlayersRoles(t *testing.T) {
+	registry := match.NewRegistry()
+	created, err := registry.Create("host-session", "Host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Join(created.Code, "member-session", "Member"); err != nil {
+		t.Fatal(err)
+	}
+
+	hostView, err := registry.Snapshot(created.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberView, err := registry.Snapshot(created.Code, "member-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRoleVisibility(t, hostView)
+	assertRoleVisibility(t, memberView)
+	if hostView.Viewer.Player.Role == "" || memberView.Viewer.Player.Role == "" {
+		t.Fatalf("viewer roles were not populated: host=%q member=%q", hostView.Viewer.Player.Role, memberView.Viewer.Player.Role)
+	}
+}
+
+func assertRoleVisibility(t *testing.T, snapshot match.Snapshot) {
+	t.Helper()
+	if snapshot.Viewer.Player.Role == "" {
+		t.Fatal("viewer role is empty")
+	}
+	seenViewer := false
+	for _, player := range snapshot.Players {
+		if player.ID == snapshot.Viewer.ID {
+			seenViewer = true
+			if player.Player.Role != snapshot.Viewer.Player.Role {
+				t.Fatalf("viewer role in Players = %q, want %q", player.Player.Role, snapshot.Viewer.Player.Role)
+			}
+			continue
+		}
+		if player.Player.Role != "" {
+			t.Fatalf("other player %q role leaked as %q", player.ID, player.Player.Role)
+		}
+	}
+	if !seenViewer {
+		t.Fatal("viewer missing from Players list")
 	}
 }
 
