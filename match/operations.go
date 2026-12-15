@@ -2,7 +2,6 @@ package match
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"seesharpsi/web_roguelike/game"
@@ -66,6 +65,7 @@ func (r *Registry) Join(code, sessionID, username string) (Snapshot, error) {
 		id:              playerID,
 		username:        displayName,
 		usernameKey:     usernameKey,
+		Seat:            room.nextSeatLocked(),
 		player:          player,
 		activeSessionID: sessionID,
 	}
@@ -150,6 +150,31 @@ func (r *Registry) Start(code, sessionID string) (Snapshot, error) {
 	if room.status != Lobby {
 		return Snapshot{}, ErrGameStarted
 	}
+
+	ordered := room.orderedParticipantsLocked()
+	roles := game.AssignRoles(len(ordered))
+	for i, member := range ordered {
+		if i < len(roles) {
+			role := roles[i]
+			if role.Kind == game.RoleKillPlayer && role.TargetSeat >= 1 && role.TargetSeat <= len(ordered) {
+				role.TargetSeat = ordered[role.TargetSeat-1].Seat
+			}
+			member.player.Role = role
+		}
+		member.locked = nil
+		member.objectiveComplete = false
+		member.winner = false
+	}
+	room.round = 1
+	room.maxRounds = DefaultMaxRounds
+	room.noise = make(map[game.Pos]int)
+	room.log = nil
+	room.endReason = ""
+	room.intruders = nil
+	room.spawnIntrudersLocked(ordered)
+	room.ensureKeycardLocked()
+	room.appendLogLocked("Game started.")
+	room.appendLogLocked("Round 1 begins.")
 	room.status = Active
 	room.revision++
 	room.notifyChangedLocked()
@@ -157,60 +182,10 @@ func (r *Registry) Start(code, sessionID string) (Snapshot, error) {
 	return room.snapshotLocked(viewer), nil
 }
 
-// Move moves the session-bound participant through a traversable adjacent wall.
+// Move locks a move action for the session-bound participant as a compatibility
+// wrapper around SubmitAction.
 func (r *Registry) Move(code, sessionID, direction string) (Snapshot, error) {
-	room, err := r.room(code)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	room.mutex.Lock()
-	defer room.mutex.Unlock()
-	if room.status == Closed {
-		return Snapshot{}, ErrClosed
-	}
-	viewer := room.participantForSessionLocked(sessionID)
-	if viewer == nil {
-		return Snapshot{}, ErrNotMember
-	}
-	if room.status != Active {
-		return Snapshot{}, ErrNotActive
-	}
-
-	direction = strings.ToLower(strings.TrimSpace(direction))
-	position := viewer.player.Position
-	currentRoom := room.world.Rooms[position]
-	if currentRoom == nil {
-		return Snapshot{}, ErrInvalidMove
-	}
-	possibleMoves := room.world.GetPossibleMoves(position)
-	var option game.MoveOption
-	target := position
-	switch direction {
-	case "north":
-		option = possibleMoves.North
-		target.Y++
-	case "south":
-		option = possibleMoves.South
-		target.Y--
-	case "east":
-		option = possibleMoves.East
-		target.X++
-	case "west":
-		option = possibleMoves.West
-		target.X--
-	default:
-		return Snapshot{}, ErrInvalidMove
-	}
-	if !option.Possible || room.world.Rooms[target] == nil {
-		return Snapshot{}, ErrInvalidMove
-	}
-
-	viewer.player.Position = target
-	room.world.Explored[target] = room.world.Rooms[target]
-	room.revision++
-	room.notifyChangedLocked()
-	room.lastActivity = time.Now()
-	return room.snapshotLocked(viewer), nil
+	return r.SubmitAction(code, sessionID, Action{Kind: ActionMove, Direction: direction})
 }
 
 // Finish marks active play finished. Only the host may finish a match.
@@ -234,7 +209,7 @@ func (r *Registry) Finish(code, sessionID string) (Snapshot, error) {
 	if room.status != Active {
 		return Snapshot{}, ErrNotActive
 	}
-	room.status = Finished
+	room.finishMatchLocked("The host ended the game.")
 	room.revision++
 	room.notifyChangedLocked()
 	room.lastActivity = time.Now()
@@ -259,7 +234,6 @@ func (r *Registry) Leave(code, sessionID string) error {
 	}
 	delete(room.players, member.id)
 	delete(room.usernameIndex, member.usernameKey)
-	room.revision++
 
 	closed := false
 	if member.id == room.hostPlayerID {
@@ -275,6 +249,10 @@ func (r *Registry) Leave(code, sessionID string) error {
 		room.hostPlayerID = ""
 		closed = true
 	}
+	if room.status == Active && len(room.players) > 0 && room.allLivingLockedLocked() {
+		room.resolveRoundLocked()
+	}
+	room.revision++
 	room.notifyChangedLocked()
 	room.lastActivity = time.Now()
 	room.mutex.Unlock()

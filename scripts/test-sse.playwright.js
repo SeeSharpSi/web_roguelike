@@ -99,6 +99,43 @@ async (page) => {
     return form.getByRole("button", { name: "Join room", exact: true });
   }
 
+  async function waitForViewerLocked(targetPage, step) {
+    await targetPage.waitForFunction(
+      () => document.querySelector("#room-state")?.dataset.viewerLocked === "true",
+      null,
+      { timeout },
+    ).catch((error) => {
+      throw new Error(`${step}: viewer action did not lock in (${error.message})`);
+    });
+  }
+
+  async function submitWaitAction(targetPage, code, step) {
+    const lifeStatus = await targetPage
+      .locator("#room-state .player-row-viewer .crew-life-status")
+      .textContent()
+      .catch(() => "");
+    if ((lifeStatus || "").trim() === "INACTIVE") {
+      return false;
+    }
+    const response = await targetPage.context().request.post(`${baseURL}/rooms/${code}/actions`, {
+      form: { action: "wait" },
+      headers: { "HX-Request": "true" },
+      maxRedirects: 0,
+    });
+    assert(response.status() === 200, step, `wait action returned ${response.status()}, expected 200`);
+    return true;
+  }
+
+  async function resolveRoundWithWaiters(waiterPages, code, step) {
+    let submitted = 0;
+    for (const waiterPage of waiterPages) {
+      if (await submitWaitAction(waiterPage, code, step)) {
+        submitted += 1;
+      }
+    }
+    assert(submitted > 0, step, "no living waiter submitted a wait action");
+  }
+
   async function assertIdleActionOpacities(step, targetPage = page) {
     const buttons = await targetPage.locator("#room-state .direction-pad button, #room-state .game-action-button, #room-state .leave-button").evaluateAll((nodes) =>
       nodes.map((button) => ({
@@ -719,6 +756,12 @@ async (page) => {
         const expected = { x: hostBeforeMove.x + delta.x, y: hostBeforeMove.y + delta.y };
         const previousRevision = Number(await secondaryHostPage.locator("#room-state").getAttribute("data-revision"));
         await secondaryHostPage.getByRole("button", { name: `Move ${availableDirection}`, exact: true }).click();
+        await waitForViewerLocked(secondaryHostPage, `Move ${availableDirection} lock-in`);
+        await resolveRoundWithWaiters(
+          [firstGuest.page, secondGuest.page],
+          roomCode,
+          "Resolve movement with other living players waiting",
+        );
         await secondaryHostPage.waitForFunction(
           ({ id, x, y, revision }) => {
             const state = document.querySelector("#room-state");

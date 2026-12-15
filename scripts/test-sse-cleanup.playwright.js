@@ -1,3 +1,4 @@
+// Solo rooms resolve a locked-in action immediately, so the movement round completes without a second player.
 async (page) => {
   const configuredURL =
     typeof process !== "undefined" && process.env
@@ -252,10 +253,13 @@ async (page) => {
     await within(testPage.waitForFunction((revision) => {
       const state = document.querySelector("#room-state");
       const buttons = Array.from(document.querySelectorAll(".direction-pad button"));
+      const waitButton = document.querySelector("#room-state form#action-wait button");
       return state?.dataset.status === "finished" &&
         Number(state.dataset.revision) === revision &&
-        buttons.length === 4 && buttons.every((button) => button.disabled);
-    }, finishRevision), "finished revision 4 and all movement buttons disabled");
+        state.dataset.viewerLocked === "false" &&
+        buttons.length === 4 && buttons.every((button) => button.disabled) &&
+        Boolean(waitButton) && waitButton.disabled;
+    }, finishRevision), "finished revision 4 and all movement/wait buttons disabled");
     const finishedSSE = await testPage.locator("#room-state").evaluate((state) => ({
       revision: Number(state.dataset.revision),
       coordinate: state.dataset.currentRoom,

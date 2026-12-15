@@ -167,10 +167,35 @@ func TestRoomEventsInitialSnapshotLatestRevisionAndPeerUpdates(t *testing.T) {
 	if move.Code != http.StatusSeeOther {
 		t.Fatalf("guest move status = %d; body=%s", move.Code, move.Body.String())
 	}
+	afterLock := mustSnapshot(t, app, code, host.sessionID(t))
+	lockedPlayer := participantByUsername(t, afterLock, "Guest")
+	if !lockedPlayer.Locked {
+		t.Fatalf("guest action did not lock before peer action: %+v", lockedPlayer)
+	}
+	if lockedPlayer.Player.Position != guestPlayer.Player.Position {
+		t.Fatalf("guest position changed before peer action: %+v -> %+v", guestPlayer.Player.Position, lockedPlayer.Player.Position)
+	}
+	lockEvent := readServerEvent(t, hostReader)
+	if lockEvent.event != "" || lockEvent.id != strconv.FormatUint(afterLock.Revision, 10) {
+		t.Fatalf("lock event = name %q revision %q, want revision %d", lockEvent.event, lockEvent.id, afterLock.Revision)
+	}
+	for _, fragment := range []string{
+		`data-locked-count="1"`,
+		`data-living-count="2"`,
+		`data-viewer-locked="false"`,
+	} {
+		if !strings.Contains(lockEvent.data, fragment) {
+			t.Errorf("lock update missing %q", fragment)
+		}
+	}
+	hostWait := host.post("/rooms/"+code+"/actions", mapValues("action", "wait"))
+	if hostWait.Code != http.StatusSeeOther {
+		t.Fatalf("host wait status = %d; body=%s", hostWait.Code, hostWait.Body.String())
+	}
 	afterMove := mustSnapshot(t, app, code, host.sessionID(t))
 	movedPlayer := participantByUsername(t, afterMove, "Guest")
 	if movedPlayer.Player.Position == guestPlayer.Player.Position {
-		t.Fatalf("guest position did not change after %s", direction)
+		t.Fatalf("guest position did not change after %s and round resolution", direction)
 	}
 	if afterMove.World.Explored[movedPlayer.Player.Position] == nil || len(afterMove.World.Explored) <= len(latest.World.Explored) {
 		t.Fatal("guest movement did not reveal a new room in the shared map")

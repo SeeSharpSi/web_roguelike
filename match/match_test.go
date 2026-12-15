@@ -77,7 +77,7 @@ func TestReconnectRetainsPlayerAndWorldAndRevokesOldSession(t *testing.T) {
 	if reconnected.Viewer.Username != "Walker" {
 		t.Fatalf("reconnect changed first display name to %q", reconnected.Viewer.Username)
 	}
-	if reconnected.Viewer.Player != progressed.Viewer.Player {
+	if !reflect.DeepEqual(reconnected.Viewer.Player, progressed.Viewer.Player) {
 		t.Fatalf("reconnect changed player state: got %+v, want %+v", reconnected.Viewer.Player, progressed.Viewer.Player)
 	}
 	if !reflect.DeepEqual(reconnected.World, progressed.World) {
@@ -670,6 +670,17 @@ func TestSnapshotsRedactOtherPlayersRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	lobbyView, err := registry.Snapshot(created.Code, "host-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lobbyView.Viewer.Player.Role.Kind != "" {
+		t.Fatalf("lobby viewer role assigned before Start: %+v", lobbyView.Viewer.Player.Role)
+	}
+	if _, err := registry.Start(created.Code, "host-session"); err != nil {
+		t.Fatal(err)
+	}
+
 	hostView, err := registry.Snapshot(created.Code, "host-session")
 	if err != nil {
 		t.Fatal(err)
@@ -680,14 +691,14 @@ func TestSnapshotsRedactOtherPlayersRoles(t *testing.T) {
 	}
 	assertRoleVisibility(t, hostView)
 	assertRoleVisibility(t, memberView)
-	if hostView.Viewer.Player.Role == "" || memberView.Viewer.Player.Role == "" {
-		t.Fatalf("viewer roles were not populated: host=%q member=%q", hostView.Viewer.Player.Role, memberView.Viewer.Player.Role)
+	if hostView.Viewer.Player.Role.Kind == "" || memberView.Viewer.Player.Role.Kind == "" {
+		t.Fatalf("viewer roles were not populated: host=%+v member=%+v", hostView.Viewer.Player.Role, memberView.Viewer.Player.Role)
 	}
 }
 
 func assertRoleVisibility(t *testing.T, snapshot match.Snapshot) {
 	t.Helper()
-	if snapshot.Viewer.Player.Role == "" {
+	if snapshot.Viewer.Player.Role.Kind == "" {
 		t.Fatal("viewer role is empty")
 	}
 	seenViewer := false
@@ -695,12 +706,12 @@ func assertRoleVisibility(t *testing.T, snapshot match.Snapshot) {
 		if player.ID == snapshot.Viewer.ID {
 			seenViewer = true
 			if player.Player.Role != snapshot.Viewer.Player.Role {
-				t.Fatalf("viewer role in Players = %q, want %q", player.Player.Role, snapshot.Viewer.Player.Role)
+				t.Fatalf("viewer role in Players = %+v, want %+v", player.Player.Role, snapshot.Viewer.Player.Role)
 			}
 			continue
 		}
-		if player.Player.Role != "" {
-			t.Fatalf("other player %q role leaked as %q", player.ID, player.Player.Role)
+		if player.Player.Role != (game.Role{}) {
+			t.Fatalf("other player %q role leaked as %+v", player.ID, player.Player.Role)
 		}
 	}
 	if !seenViewer {

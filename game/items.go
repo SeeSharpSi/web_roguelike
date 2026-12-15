@@ -12,6 +12,16 @@ const (
 	ItemClapper ItemType = "clapper"
 )
 
+const (
+	MaxInventory = 6
+	HealAmount   = 25
+	MoveNoise    = 1
+	AttackNoise  = 2
+	ChargeNoise  = 3
+	ClapperNoise = 5
+	ChargeDamage = 100
+)
+
 type Item struct {
 	Type ItemType
 }
@@ -57,4 +67,37 @@ func randomItems(rng *rand.Rand) []Item {
 		roll -= outcome.Weight
 	}
 	return nil
+}
+
+func (p *Player) AddItem(item Item) bool {
+	if p == nil || len(p.Inventory) >= MaxInventory {
+		return false
+	}
+	p.Inventory = append(p.Inventory, item)
+	return true
+}
+
+func (p *Player) RemoveItem(itemType ItemType) bool {
+	if p == nil {
+		return false
+	}
+	for i, item := range p.Inventory {
+		if item.Type == itemType {
+			p.Inventory = append(p.Inventory[:i], p.Inventory[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Player) HasItem(itemType ItemType) bool {
+	if p == nil {
+		return false
+	}
+	for _, item := range p.Inventory {
+		if item.Type == itemType {
+			return true
+		}
+	}
+	return false
 }

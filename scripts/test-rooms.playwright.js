@@ -366,6 +366,33 @@ async (page) => {
     return form.getByRole("button", { name: "Join room", exact: true });
   }
 
+  async function waitForViewerLocked(targetPage, step) {
+    await targetPage.waitForFunction(
+      () => document.querySelector("#room-state")?.dataset.viewerLocked === "true",
+      null,
+      { timeout },
+    ).catch((error) => {
+      throw new Error(`${step}: viewer action did not lock in (${error.message})`);
+    });
+  }
+
+  async function submitWaitAction(targetPage, code, step) {
+    const lifeStatus = await targetPage
+      .locator("#room-state .player-row-viewer .crew-life-status")
+      .textContent()
+      .catch(() => "");
+    if ((lifeStatus || "").trim() === "INACTIVE") {
+      return false;
+    }
+    const response = await targetPage.context().request.post(`${baseURL}/rooms/${code}/actions`, {
+      form: { action: "wait" },
+      headers: { "HX-Request": "true" },
+      maxRedirects: 0,
+    });
+    assert(response.status() === 200, step, `wait action returned ${response.status()}, expected 200`);
+    return true;
+  }
+
   try {
     // 1. Create host room through the home form and preserve original session cookie.
     await page.goto(baseURL, { waitUntil: "domcontentloaded", timeout });
@@ -527,6 +554,20 @@ async (page) => {
       const expectedX = Number(hostBeforeMove.x) + delta.x;
       const expectedY = Number(hostBeforeMove.y) + delta.y;
       await page.getByRole("button", { name: `Move ${availableDirection}`, exact: true }).click();
+      await waitForViewerLocked(page, `Move ${availableDirection} lock-in`);
+      const lockedBanner = ((await page.locator("#room-state [data-action-banner] .action-banner-title").textContent()) || "").trim();
+      assert(
+        lockedBanner.includes("ACTION LOCKED"),
+        "Move lock-in banner",
+        `expected locked banner after lock-in, got ${JSON.stringify(lockedBanner)}`,
+      );
+      assert(
+        (await page.locator("#room-state form#action-wait button").isDisabled()),
+        "Move lock-in controls",
+        "wait action stayed enabled after viewer locked in",
+      );
+      const peerWaited = await submitWaitAction(peer.page, primaryCode, "Peer wait action resolves host move");
+      assert(peerWaited, "Peer wait action resolves host move", "peer was not alive to wait");
       await page.waitForFunction(
         ({ id, x, y }) => {
           const row = Array.from(

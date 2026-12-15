@@ -2,6 +2,7 @@ package game
 
 import (
 	"math/rand/v2"
+	"reflect"
 	"testing"
 )
 
@@ -12,7 +13,7 @@ func TestGeneratePlayerReproducesWholePlayerFromSeed(t *testing.T) {
 	second := Player{}
 	second.Generate_player(rand.New(rand.NewPCG(31, 47)))
 
-	if first != second {
+	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("same seeded RNG generated different players: first=%+v second=%+v", first, second)
 	}
 }
@@ -21,13 +22,28 @@ func TestGeneratePlayerResetsPositionFromSeed(t *testing.T) {
 	fresh := Player{}
 	fresh.Generate_player(rand.New(rand.NewPCG(59, 83)))
 
-	reused := Player{Position: Pos{X: 4, Y: 9}}
+	reused := Player{
+		Position:        Pos{X: 4, Y: 9},
+		Role:            Role{Kind: RoleKillPlayer, TargetSeat: 2},
+		Inventory:       []Item{{Type: ItemKeycard}},
+		FoundKeycard:    true,
+		IntrudersKilled: 3,
+	}
 	reused.Generate_player(rand.New(rand.NewPCG(59, 83)))
 
 	if reused.Position != (Pos{}) {
 		t.Fatalf("regenerated player position = %+v, want zero", reused.Position)
 	}
-	if reused != fresh {
+	if reused.Role != (Role{}) {
+		t.Fatalf("regenerated player role = %+v, want zero", reused.Role)
+	}
+	if reused.Inventory != nil {
+		t.Fatalf("regenerated player inventory = %+v, want nil", reused.Inventory)
+	}
+	if reused.FoundKeycard || reused.IntrudersKilled != 0 {
+		t.Fatalf("regenerated player status not reset: found=%v kills=%d", reused.FoundKeycard, reused.IntrudersKilled)
+	}
+	if !reflect.DeepEqual(reused, fresh) {
 		t.Fatalf("regenerated player differs from fresh player: reused=%+v fresh=%+v", reused, fresh)
 	}
 }
@@ -36,7 +52,6 @@ func TestGeneratePlayerProducesValidVariedCharacters(t *testing.T) {
 	const generations = 2048
 	rng := rand.New(rand.NewPCG(101, 203))
 	names := make(map[string]bool)
-	roles := make(map[Role]bool)
 	health := make(map[int]bool)
 	stamina := make(map[int]bool)
 
@@ -54,16 +69,11 @@ func TestGeneratePlayerProducesValidVariedCharacters(t *testing.T) {
 		if !nameIsValid {
 			t.Fatalf("generation %d produced unknown character name %q", index, player.Name)
 		}
-
-		roleIsValid := false
-		for _, role := range characterRoles {
-			if player.Role == role {
-				roleIsValid = true
-				break
-			}
+		if player.Role != (Role{}) {
+			t.Fatalf("generation %d assigned role %+v, want zero", index, player.Role)
 		}
-		if !roleIsValid || player.Role == "" {
-			t.Fatalf("generation %d produced invalid directive %q", index, player.Role)
+		if player.Position != (Pos{}) || player.Inventory != nil || player.FoundKeycard || player.IntrudersKilled != 0 {
+			t.Fatalf("generation %d did not leave role-specific state empty: %+v", index, player)
 		}
 		if !player.Alive {
 			t.Fatalf("generation %d produced inactive player %+v", index, player)
@@ -79,21 +89,12 @@ func TestGeneratePlayerProducesValidVariedCharacters(t *testing.T) {
 		}
 
 		names[player.Name] = true
-		roles[player.Role] = true
 		health[player.Health] = true
 		stamina[player.Stamina] = true
 	}
 
 	if len(names) < 2 {
 		t.Fatalf("generated names did not vary: %v", names)
-	}
-	if len(roles) < 2 {
-		t.Fatalf("generated directives did not vary: %v", roles)
-	}
-	for _, role := range []Role{KillIntruderRole, ExploreSectorRole, FindKeycardRole, SurviveRole} {
-		if !roles[role] {
-			t.Errorf("generated directives did not include %q", role)
-		}
 	}
 	if len(health) < 2 {
 		t.Fatalf("generated health values did not vary: %v", health)

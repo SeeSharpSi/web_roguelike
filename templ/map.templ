@@ -158,15 +158,44 @@ func mapPositionCharted(explored map[game.Pos]*game.Room, position game.Pos) boo
 	return ok
 }
 
+func mapNoiseAt(noise map[game.Pos]int, position game.Pos) int {
+	if noise == nil {
+		return 0
+	}
+	return noise[position]
+}
+
+func mapIntrudersAtPosition(intruders []game.Enemy, position game.Pos) []game.Enemy {
+	matched := make([]game.Enemy, 0, len(intruders))
+	for _, intruder := range intruders {
+		if intruder.Alive && intruder.Position == position {
+			matched = append(matched, intruder)
+		}
+	}
+	return matched
+}
+
+func mapIntruderAccessibleLabel(intruder game.Enemy, m game.Map) string {
+	return fmt.Sprintf("Intruder %s, %d HP, at %s", intruder.ID, intruder.Health, mapPlayerCoordinate(intruder.Position, m))
+}
+
 func mapWallVisible(explored map[game.Pos]*game.Room, position, neighbor game.Pos, showAll bool) bool {
 	return showAll || mapPositionCharted(explored, position) || mapPositionCharted(explored, neighbor)
 }
 
 templ Map(m game.Map, p game.Player) {
-	@MapWithPlayers(m, p, nil)
+	@MapWithState(m, p, nil, nil, nil)
 }
 
 templ MapWithPlayers(m game.Map, p game.Player, players []MapPlayer) {
+	@MapWithState(m, p, players, nil, nil)
+}
+
+templ MapWithPlayersAndState(m game.Map, p game.Player, players []MapPlayer, intruders []game.Enemy, noise map[game.Pos]int) {
+	@MapWithState(m, p, players, intruders, noise)
+}
+
+templ MapWithState(m game.Map, p game.Player, players []MapPlayer, intruders []game.Enemy, noise map[game.Pos]int) {
 	{{ showAll := players == nil }}
 	<div class="sector-chart" style={ fmt.Sprintf("--map-columns: %d; --map-rows: %d;", m.Width, m.Length) } data-map-width={ strconv.Itoa(m.Width) } data-map-length={ strconv.Itoa(m.Length) }>
 		<div class="map-column-labels" aria-hidden="true" style={ fmt.Sprintf("grid-template-columns: repeat(%d, var(--map-cell-size));", m.Width) }>
@@ -237,6 +266,15 @@ templ MapWithPlayers(m game.Map, p game.Player, players []MapPlayer) {
 												{{ player := players[index] }}
 												<span class="map-marker-accessible-player" data-player-id={ player.ID } role="img" aria-label={ mapMarkerAccessibleLabel(player, index, m) } title={ player.Name }></span>
 											}
+										}
+										{{ noiseAmount := mapNoiseAt(noise, currentPos) }}
+										if noiseAmount > 0 {
+											<span class="noise-badge" data-noise={ strconv.Itoa(noiseAmount) } aria-label={ fmt.Sprintf("Noise level %d at %s", noiseAmount, mapPlayerCoordinate(currentPos, m)) } title={ fmt.Sprintf("Noise level %d", noiseAmount) }>{ strconv.Itoa(noiseAmount) }</span>
+										}
+										for _, intruder := range mapIntrudersAtPosition(intruders, currentPos) {
+											<span class="intruder-marker" data-intruder-id={ intruder.ID } data-intruder-health={ strconv.Itoa(intruder.Health) } role="img" aria-label={ mapIntruderAccessibleLabel(intruder, m) } title={ fmt.Sprintf("Intruder %s · %d HP", intruder.ID, intruder.Health) }>
+												<span class="intruder-marker-label">!</span>
+											</span>
 										}
 									}
 								</div>

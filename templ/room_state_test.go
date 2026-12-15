@@ -225,3 +225,28 @@ func participantRow(t *testing.T, html, playerID string) string {
 		search = markerStart + len(marker)
 	}
 }
+
+func TestMapPlayersUsesSeatWithIndexFallback(t *testing.T) {
+	position := game.Pos{X: 0, Y: 0}
+	snapshot := match.Snapshot{
+		Viewer: match.ParticipantView{ID: "first"},
+		Players: []match.ParticipantView{
+			{ID: "first", Username: "First", Seat: 0, Player: game.Player{Name: "Ada", Position: position}},
+			{ID: "second", Username: "Second", Seat: 4, Player: game.Player{Name: "Bo", Position: position}},
+			{ID: "third", Username: "Third", Seat: 0, Player: game.Player{Name: "Cy", Position: position}},
+		},
+	}
+	players := mapPlayers(snapshot)
+	if len(players) != 3 {
+		t.Fatalf("mapPlayers returned %d players, want 3", len(players))
+	}
+	if players[0].Number != 1 || players[1].Number != 4 || players[2].Number != 3 {
+		t.Fatalf("map marker numbers = [%d, %d, %d], want [1, 4, 3]", players[0].Number, players[1].Number, players[2].Number)
+	}
+	if got := playerNumber(snapshot, "second"); got != 4 {
+		t.Fatalf("playerNumber(second) = %d, want 4", got)
+	}
+	if got := playerNumber(snapshot, "third"); got != 3 {
+		t.Fatalf("playerNumber(third fallback) = %d, want 3", got)
+	}
+}

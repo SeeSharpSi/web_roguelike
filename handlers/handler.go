@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"seesharpsi/web_roguelike/game"
 	"seesharpsi/web_roguelike/match"
 	"seesharpsi/web_roguelike/session"
 	"seesharpsi/web_roguelike/templ"
@@ -35,7 +36,7 @@ type renderable interface {
 	Render(context.Context, io.Writer) error
 }
 
-type mutation func(code, sessionID, direction string) (match.Snapshot, error)
+type mutation func(code, sessionID string, action match.Action) (match.Snapshot, error)
 
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
@@ -47,6 +48,7 @@ func (h *Handler) Routes() http.Handler {
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", h.Healthz)
 	mux.HandleFunc("GET /{$}", h.Index)
 	mux.HandleFunc("GET /test", h.Test)
 	mux.HandleFunc("GET /map", h.Map)
@@ -58,8 +60,15 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /rooms/{code}/events", h.RoomEvents)
 	mux.HandleFunc("POST /rooms/{code}/start", h.Start)
 	mux.HandleFunc("POST /rooms/{code}/actions", h.Move)
+	mux.HandleFunc("POST /rooms/{code}/resolve", h.Resolve)
 	mux.HandleFunc("POST /rooms/{code}/finish", h.Finish)
 	mux.HandleFunc("POST /rooms/{code}/leave", h.Leave)
+}
+
+func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "ok\n")
 }
 
 func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
@@ -203,19 +212,25 @@ func (h *Handler) RoomState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
-	h.mutate(w, r, func(code, sessionID, _ string) (match.Snapshot, error) {
+	h.mutate(w, r, func(code, sessionID string, _ match.Action) (match.Snapshot, error) {
 		return h.Matches.Start(code, sessionID)
 	})
 }
 
 func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
-	h.mutate(w, r, func(code, sessionID, direction string) (match.Snapshot, error) {
-		return h.Matches.Move(code, sessionID, direction)
+	h.mutate(w, r, func(code, sessionID string, action match.Action) (match.Snapshot, error) {
+		return h.Matches.SubmitAction(code, sessionID, action)
+	})
+}
+
+func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
+	h.mutate(w, r, func(code, sessionID string, _ match.Action) (match.Snapshot, error) {
+		return h.Matches.ResolvePending(code, sessionID)
 	})
 }
 
 func (h *Handler) Finish(w http.ResponseWriter, r *http.Request) {
-	h.mutate(w, r, func(code, sessionID, _ string) (match.Snapshot, error) {
+	h.mutate(w, r, func(code, sessionID string, _ match.Action) (match.Snapshot, error) {
 		return h.Matches.Finish(code, sessionID)
 	})
 }
@@ -252,7 +267,7 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, apply mutation)
 		return
 	}
 	code := match.NormalizeCode(r.PathValue("code"))
-	snapshot, err := apply(code, sess.ID, strings.TrimSpace(r.FormValue("direction")))
+	snapshot, err := apply(code, sess.ID, parseActionForm(r))
 	if err != nil {
 		h.renderMutationError(w, r, sess.ID, errorStatus(err), err.Error(), err)
 		return
@@ -414,6 +429,20 @@ func (h *Handler) noStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
+func parseActionForm(r *http.Request) match.Action {
+	kind := strings.ToLower(strings.TrimSpace(r.FormValue("action")))
+	if kind == "" {
+		kind = string(match.ActionMove)
+	}
+	return match.Action{
+		Kind:       match.ActionKind(kind),
+		Direction:  strings.ToLower(strings.TrimSpace(r.FormValue("direction"))),
+		Item:       game.ItemType(strings.TrimSpace(r.FormValue("item"))),
+		TargetKind: match.TargetKind(strings.ToLower(strings.TrimSpace(r.FormValue("target_kind")))),
+		TargetID:   strings.TrimSpace(r.FormValue("target_id")),
+	}
+}
+
 func parseForm(w http.ResponseWriter, r *http.Request) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBody)
 	if err := r.ParseForm(); err != nil {
@@ -444,11 +473,11 @@ func errorStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, match.ErrNotMember):
 		return http.StatusUnauthorized
-	case errors.Is(err, match.ErrInvalidUsername), errors.Is(err, match.ErrInvalidMove):
+	case errors.Is(err, match.ErrInvalidUsername), errors.Is(err, match.ErrInvalidAction), errors.Is(err, match.ErrInvalidMove):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, match.ErrNotHost):
 		return http.StatusForbidden
-	case errors.Is(err, match.ErrRoomFull), errors.Is(err, match.ErrGameStarted), errors.Is(err, match.ErrNotActive), errors.Is(err, match.ErrAlreadyInRoom):
+	case errors.Is(err, match.ErrRoomFull), errors.Is(err, match.ErrGameStarted), errors.Is(err, match.ErrNotActive), errors.Is(err, match.ErrAlreadyInRoom), errors.Is(err, match.ErrAlreadyLocked):
 		return http.StatusConflict
 	case errors.Is(err, match.ErrClosed):
 		return http.StatusGone

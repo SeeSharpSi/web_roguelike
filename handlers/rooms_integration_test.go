@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
+	"seesharpsi/web_roguelike/game"
 	"seesharpsi/web_roguelike/handlers"
 	"seesharpsi/web_roguelike/match"
 	"seesharpsi/web_roguelike/session"
@@ -184,8 +186,8 @@ func TestCreateRoomAndRenderAuthorizedRoom(t *testing.T) {
 		t.Fatalf("created viewer = %+v, want original host identity", snapshot.Viewer)
 	}
 	player := snapshot.Viewer.Player
-	if player.Name == "" || player.Name == snapshot.Viewer.Username || player.Role == "" {
-		t.Fatalf("created host character = %+v, want generated name separate from username and directive", player)
+	if player.Name == "" || player.Name == snapshot.Viewer.Username || player.Role != (game.Role{}) {
+		t.Fatalf("created host character = %+v, want generated name separate from username and no role before start", player)
 	}
 	if player.Health < 83 || player.Health > 100 || player.Stamina < 50 || player.Stamina > 100 || player.Strength < 0.80 || player.Strength > 1.00 || !player.Alive {
 		t.Fatalf("created host stats are outside generated ranges: %+v", player)
@@ -206,7 +208,8 @@ func TestCreateRoomAndRenderAuthorizedRoom(t *testing.T) {
 	for _, fragment := range []string{
 		`<span class="viewer-name">` + escapedName + `</span>`,
 		`<span class="crew-name">` + escapedName + `</span>`,
-		`<h2 id="directive-heading">` + html.EscapeString(string(player.Role)) + `</h2>`,
+		`<h2 id="directive-heading">Awaiting a directive</h2>`,
+		`AWAITING DIRECTIVE`,
 		`title="` + escapedName + `"`,
 		`aria-label="Player P1, ` + escapedName + `, at `,
 		fmt.Sprintf(">HEALTH %d</span>", player.Health),
@@ -239,8 +242,8 @@ func TestJoinReconnectRevokesOldSessionAndProtectsRoomState(t *testing.T) {
 	if joinedSnapshot.Viewer.ID != guestPlayer.ID || joinedSnapshot.Viewer.Username != "Guest" {
 		t.Fatalf("join viewer = %+v, want normalized guest identity", joinedSnapshot.Viewer)
 	}
-	if guestPlayer.Player.Name == "" || guestPlayer.Player.Role == "" {
-		t.Fatalf("joined guest character = %+v, want generated name and directive", guestPlayer.Player)
+	if guestPlayer.Player.Name == "" || guestPlayer.Player.Role != (game.Role{}) {
+		t.Fatalf("joined guest character = %+v, want generated name and no role before start", guestPlayer.Player)
 	}
 	if guestPlayer.Player.Health < 83 || guestPlayer.Player.Health > 100 || guestPlayer.Player.Stamina < 50 || guestPlayer.Player.Stamina > 100 || guestPlayer.Player.Strength < 0.80 || guestPlayer.Player.Strength > 1.00 || !guestPlayer.Player.Alive {
 		t.Fatalf("joined guest stats are outside generated ranges: %+v", guestPlayer.Player)
@@ -293,7 +296,7 @@ func TestJoinReconnectRevokesOldSessionAndProtectsRoomState(t *testing.T) {
 	if reconnectedPlayer.ID != guestPlayer.ID {
 		t.Fatalf("reconnected player ID = %q, want preserved ID %q", reconnectedPlayer.ID, guestPlayer.ID)
 	}
-	if reconnectedPlayer.Player != guestPlayer.Player {
+	if !reflect.DeepEqual(reconnectedPlayer.Player, guestPlayer.Player) {
 		t.Fatalf("reconnected player = %+v, want preserved first-join character %+v", reconnectedPlayer.Player, guestPlayer.Player)
 	}
 	if len(reconnectedSnapshot.Players) != 2 {
@@ -304,7 +307,7 @@ func TestJoinReconnectRevokesOldSessionAndProtectsRoomState(t *testing.T) {
 	for _, fragment := range []string{
 		`<span class="viewer-name">` + escapedGuestName + `</span>`,
 		`<span class="crew-name">` + escapedGuestName + `</span>`,
-		`<h2 id="directive-heading">` + html.EscapeString(string(guestPlayer.Player.Role)) + `</h2>`,
+		`<h2 id="directive-heading">Awaiting a directive</h2>`,
 	} {
 		if !strings.Contains(reconnectedPage.Body.String(), fragment) {
 			t.Errorf("reconnected room page missing preserved character fragment %q", fragment)
@@ -387,16 +390,31 @@ func TestHostAuthorizationAndReconnectAcrossGameStates(t *testing.T) {
 	})
 	assertStatus(t, moveResponse, http.StatusSeeOther)
 	assertNoStore(t, moveResponse)
+	afterLock := mustSnapshot(t, app, code, memberID)
+	hostAfterLock := mustSnapshot(t, app, code, host.sessionID(t))
+	if afterLock.Viewer.ID != memberPlayerID {
+		t.Fatalf("action viewer ID = %q, want session-bound member %q", afterLock.Viewer.ID, memberPlayerID)
+	}
+	hostLocked := participantByUsername(t, afterLock, "Host").Locked
+	if !afterLock.Viewer.Locked || hostLocked {
+		t.Fatalf("member lock state = viewer %v host locked %v, want only member locked", afterLock.Viewer.Locked, hostLocked)
+	}
+	if afterLock.Viewer.Player.Position != activeMember.Viewer.Player.Position {
+		t.Fatalf("member moved before round resolution from %+v to %+v", activeMember.Viewer.Player.Position, afterLock.Viewer.Player.Position)
+	}
+	if hostAfterLock.Viewer.Player.Position != active.Viewer.Player.Position {
+		t.Fatalf("extra playerID changed host position from %+v to %+v", active.Viewer.Player.Position, hostAfterLock.Viewer.Player.Position)
+	}
+	hostWait := host.post("/rooms/"+code+"/actions", url.Values{"action": {"wait"}})
+	assertStatus(t, hostWait, http.StatusSeeOther)
+	assertNoStore(t, hostWait)
 	afterMove := mustSnapshot(t, app, code, memberID)
 	hostAfterMove := mustSnapshot(t, app, code, host.sessionID(t))
-	if afterMove.Viewer.ID != memberPlayerID {
-		t.Fatalf("action viewer ID = %q, want session-bound member %q", afterMove.Viewer.ID, memberPlayerID)
-	}
 	if afterMove.Viewer.Player.Position == activeMember.Viewer.Player.Position {
-		t.Fatalf("member action %q did not move session-bound player", direction)
+		t.Fatalf("member action %q did not move session-bound player after round resolution", direction)
 	}
 	if hostAfterMove.Viewer.Player.Position != active.Viewer.Player.Position {
-		t.Fatalf("extra playerID changed host position from %+v to %+v", active.Viewer.Player.Position, hostAfterMove.Viewer.Player.Position)
+		t.Fatalf("wait changed host position from %+v to %+v", active.Viewer.Player.Position, hostAfterMove.Viewer.Player.Position)
 	}
 
 	newJoiner := app.client()
@@ -417,7 +435,7 @@ func TestHostAuthorizationAndReconnectAcrossGameStates(t *testing.T) {
 	if activeReconnectSnapshot.Viewer.ID != memberPlayerID {
 		t.Fatalf("active reconnect player ID = %q, want %q", activeReconnectSnapshot.Viewer.ID, memberPlayerID)
 	}
-	if activeReconnectSnapshot.Viewer.Player != afterMove.Viewer.Player {
+	if !reflect.DeepEqual(activeReconnectSnapshot.Viewer.Player, afterMove.Viewer.Player) {
 		t.Fatalf("active reconnect player = %+v, want progressed player state %+v", activeReconnectSnapshot.Viewer.Player, afterMove.Viewer.Player)
 	}
 	staleMemberAction := member.post("/rooms/"+code+"/finish", url.Values{"playerID": {active.HostPlayerID}})
@@ -440,7 +458,7 @@ func TestHostAuthorizationAndReconnectAcrossGameStates(t *testing.T) {
 	if finishedSnapshot.Status != match.Finished || finishedSnapshot.Viewer.ID != memberPlayerID {
 		t.Fatalf("finished reconnect snapshot = status %q viewer %q, want finished and %q", finishedSnapshot.Status, finishedSnapshot.Viewer.ID, memberPlayerID)
 	}
-	if finishedSnapshot.Viewer.Player != afterMove.Viewer.Player {
+	if !reflect.DeepEqual(finishedSnapshot.Viewer.Player, afterMove.Viewer.Player) {
 		t.Fatalf("finished reconnect player = %+v, want progressed player state %+v", finishedSnapshot.Viewer.Player, afterMove.Viewer.Player)
 	}
 }
@@ -548,7 +566,7 @@ func TestHTMXFragmentsAndMutationResponseSemantics(t *testing.T) {
 	invalidMove := host.post("/rooms/"+code+"/actions", url.Values{"direction": {"sideways"}})
 	assertStatus(t, invalidMove, http.StatusUnprocessableEntity)
 	assertNoStore(t, invalidMove)
-	if !strings.Contains(invalidMove.Body.String(), "invalid or blocked move") {
+	if !strings.Contains(invalidMove.Body.String(), match.ErrInvalidAction.Error()) {
 		t.Errorf("invalid direction response lacks explanation: %s", invalidMove.Body.String())
 	}
 	afterInvalidMove := mustSnapshot(t, app, code, host.sessionID(t))

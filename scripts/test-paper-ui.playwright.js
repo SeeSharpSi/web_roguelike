@@ -89,6 +89,10 @@ async (page) => {
     try {
       let expectedRevision = startingRevision;
       let expectedSwaps = await afterSwapCount();
+      const displacedRedirect = viewerPage.waitForNavigation({
+        waitUntil: "domcontentloaded",
+        timeout,
+      });
       await reconnect(temporaryContext, "Temporary takeover");
       await page.waitForFunction(
         ({ revision, swaps }) =>
@@ -97,6 +101,10 @@ async (page) => {
         { revision: expectedRevision, swaps: expectedSwaps },
         { timeout },
       );
+      await displacedRedirect.catch((error) => {
+        throw new Error(`${step}: displaced viewer page did not redirect after takeover (${error.message})`);
+      });
+      await viewerPage.locator(`form[action='/rooms/${code}/join']`).waitFor({ state: "visible", timeout });
 
       expectedRevision = Number(await page.locator("#room-state").getAttribute("data-revision"));
       expectedSwaps = await afterSwapCount();
@@ -149,6 +157,43 @@ async (page) => {
     await form.locator("input[name='code']").fill(code);
     await form.locator("input[name='username']").fill(username);
     return form.getByRole("button", { name: "Join room", exact: true });
+  }
+
+  async function waitForViewerLocked(targetPage, step) {
+    await targetPage.waitForFunction(
+      () => document.querySelector("#room-state")?.dataset.viewerLocked === "true",
+      null,
+      { timeout },
+    ).catch((error) => {
+      throw new Error(`${step}: viewer action did not lock in (${error.message})`);
+    });
+  }
+
+  async function submitWaitAction(targetPage, code, step) {
+    const lifeStatus = await targetPage
+      .locator("#room-state .player-row-viewer .crew-life-status")
+      .textContent()
+      .catch(() => "");
+    if ((lifeStatus || "").trim() === "INACTIVE") {
+      return false;
+    }
+    const response = await targetPage.context().request.post(`${baseURL}/rooms/${code}/actions`, {
+      form: { action: "wait" },
+      headers: { "HX-Request": "true" },
+      maxRedirects: 0,
+    });
+    assert(response.status() === 200, step, `wait action returned ${response.status()}, expected 200`);
+    return true;
+  }
+
+  async function resolveRoundWithWaiters(waiterPages, code, step) {
+    let submitted = 0;
+    for (const waiterPage of waiterPages) {
+      if (await submitWaitAction(waiterPage, code, step)) {
+        submitted += 1;
+      }
+    }
+    assert(submitted > 0, step, "no living waiter submitted a wait action");
   }
 
   function assertNear(actual, expected, step, label, tolerance = 1) {
@@ -752,9 +797,9 @@ async (page) => {
     }
     await waitForRoom(page, { code: roomCode, status: "lobby", playerCount: 4 }, "Primary roster SSE update");
     assert(
-      (await page.locator("#room-state .player-avatar").textContent())?.trim() === "P2",
+      (await page.locator("#room-state .player-avatar").textContent())?.trim() === "P1",
       "Viewer roster number",
-      "viewer header avatar should be P2 after username-sorted four-player roster order",
+      "viewer header avatar should be P1 for the host assigned seat 1",
     );
     const viewerCharacterName = (await page.locator(".viewer-name").textContent())?.trim() || "";
     assert(Boolean(viewerCharacterName), "Viewer character name", "header has no generated character name");
@@ -776,7 +821,7 @@ async (page) => {
       `roster name ${JSON.stringify(viewerRow.name)} does not match header name ${JSON.stringify(viewerCharacterName)}`,
     );
     const hostRow = viewerRow.id;
-    mark(`Three independent guests joined; viewer row and P2 avatar rendered for character ${viewerCharacterName} after SSE updates`);
+    mark(`Three independent guests joined; viewer row and P1 seat avatar rendered for character ${viewerCharacterName} after SSE updates`);
 
     const geometries = await measureDesktopGeometry();
     const desktopBaseline = await checkLargeViewport(1440, 900, geometries);
@@ -1137,6 +1182,12 @@ async (page) => {
       }[availableDirection];
       const expected = { x: beforeHost.x + delta.x, y: beforeHost.y + delta.y };
       await page.getByRole("button", { name: `Move ${availableDirection}`, exact: true }).click();
+      await waitForViewerLocked(page, `Move ${availableDirection} lock-in`);
+      await resolveRoundWithWaiters(
+        guestPages,
+        roomCode,
+        "Resolve movement with other living players waiting",
+      );
       await page.waitForFunction(
         ({ id, x, y }) => {
           const row = Array.from(document.querySelectorAll("#room-state [data-player-id][data-x][data-y][data-health]"))

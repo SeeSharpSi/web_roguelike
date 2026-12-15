@@ -37,16 +37,19 @@ var (
 	ErrGameStarted     = errors.New("game has already started; new players cannot join")
 	ErrNotHost         = errors.New("only the host can perform this action")
 	ErrNotActive       = errors.New("game is not active")
-	ErrInvalidMove     = errors.New("invalid or blocked move")
 	ErrClosed          = errors.New("room is closed")
 	ErrAlreadyInRoom   = errors.New("session already controls another player in this room")
 	ErrRoomLimit       = errors.New("room limit reached")
 )
 
 type ParticipantView struct {
-	ID       string
-	Username string
-	Player   game.Player
+	ID                string
+	Username          string
+	Seat              int
+	Player            game.Player
+	Locked            bool
+	ObjectiveComplete bool
+	Winner            bool
 }
 
 type Snapshot struct {
@@ -58,6 +61,12 @@ type Snapshot struct {
 	World        game.Map
 	Revision     uint64
 	Moves        game.PossibleMoves
+	Round        int
+	MaxRounds    int
+	Log          []string
+	Noise        map[game.Pos]int
+	Intruders    []game.Enemy
+	EndReason    string
 }
 
 type Registry struct {
@@ -77,14 +86,24 @@ type match struct {
 	world          game.Map
 	revision       uint64
 	lastActivity   time.Time
+	round          int
+	maxRounds      int
+	noise          map[game.Pos]int
+	log            []string
+	intruders      []game.Enemy
+	endReason      string
 }
 
 type participant struct {
-	id              string
-	username        string
-	usernameKey     string
-	player          game.Player
-	activeSessionID string
+	id                string
+	username          string
+	usernameKey       string
+	Seat              int
+	player            game.Player
+	activeSessionID   string
+	locked            *Action
+	objectiveComplete bool
+	winner            bool
 }
 
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -178,6 +197,7 @@ func (r *Registry) Create(sessionID, username string) (Snapshot, error) {
 		id:              playerID,
 		username:        displayName,
 		usernameKey:     usernameKey,
+		Seat:            1,
 		player:          player,
 		activeSessionID: sessionID,
 	}
@@ -252,39 +272,111 @@ func (room *match) notifyChangedLocked() {
 	room.changed = make(chan struct{})
 }
 
-func (room *match) snapshotLocked(viewer *participant) Snapshot {
-	players := make([]ParticipantView, 0, len(room.players))
+func (room *match) orderedParticipantsLocked() []*participant {
 	ordered := make([]*participant, 0, len(room.players))
 	for _, member := range room.players {
 		ordered = append(ordered, member)
 	}
 	sort.Slice(ordered, func(i, j int) bool {
-		return ordered[i].usernameKey < ordered[j].usernameKey
-	})
-	for _, member := range ordered {
-		player := member.player
-		if member.id != viewer.id {
-			player.Role = ""
+		if ordered[i].Seat != ordered[j].Seat {
+			return ordered[i].Seat < ordered[j].Seat
 		}
-		players = append(players, ParticipantView{
-			ID:       member.id,
-			Username: member.username,
-			Player:   player,
-		})
+		if ordered[i].usernameKey != ordered[j].usernameKey {
+			return ordered[i].usernameKey < ordered[j].usernameKey
+		}
+		return ordered[i].id < ordered[j].id
+	})
+	return ordered
+}
+
+func (room *match) nextSeatLocked() int {
+	used := make([]bool, MaxPlayers+1)
+	for _, member := range room.players {
+		if member.Seat >= 1 && member.Seat <= MaxPlayers {
+			used[member.Seat] = true
+		}
+	}
+	for seat := 1; seat <= MaxPlayers; seat++ {
+		if !used[seat] {
+			return seat
+		}
+	}
+	return len(room.players) + 1
+}
+
+func clonePlayer(player game.Player) game.Player {
+	cloned := player
+	if player.Inventory != nil {
+		cloned.Inventory = make([]game.Item, len(player.Inventory))
+		copy(cloned.Inventory, player.Inventory)
+	}
+	return cloned
+}
+
+func (room *match) participantViewLocked(member, viewer *participant) ParticipantView {
+	player := clonePlayer(member.player)
+	revive := room.status == Finished
+	if member.id != viewer.id && !revive {
+		player.Role = game.Role{}
+		player.FoundKeycard = false
+		player.IntrudersKilled = 0
+	}
+	view := ParticipantView{
+		ID:       member.id,
+		Username: member.username,
+		Seat:     member.Seat,
+		Player:   player,
+		Locked:   member.locked != nil,
+	}
+	if revive {
+		view.ObjectiveComplete = member.objectiveComplete
+		view.Winner = member.winner
+	}
+	return view
+}
+
+func (room *match) snapshotLocked(viewer *participant) Snapshot {
+	ordered := room.orderedParticipantsLocked()
+	players := make([]ParticipantView, 0, len(ordered))
+	for _, member := range ordered {
+		players = append(players, room.participantViewLocked(member, viewer))
+	}
+
+	noise := make(map[game.Pos]int)
+	for pos, amount := range room.noise {
+		if _, explored := room.world.Explored[pos]; explored {
+			noise[pos] = amount
+		}
+	}
+	intruders := make([]game.Enemy, 0, len(room.intruders))
+	for _, intruder := range room.intruders {
+		if !intruder.Alive {
+			continue
+		}
+		if _, explored := room.world.Explored[intruder.Position]; explored {
+			intruders = append(intruders, intruder)
+		}
+	}
+	var logCopy []string
+	if room.log != nil {
+		logCopy = make([]string, len(room.log))
+		copy(logCopy, room.log)
 	}
 	return Snapshot{
 		Code:         room.code,
 		Status:       room.status,
 		HostPlayerID: room.hostPlayerID,
 		Players:      players,
-		Viewer: ParticipantView{
-			ID:       viewer.id,
-			Username: viewer.username,
-			Player:   viewer.player,
-		},
-		World:    cloneMap(room.world),
-		Revision: room.revision,
-		Moves:    room.world.GetPossibleMoves(viewer.player.Position),
+		Viewer:       room.participantViewLocked(viewer, viewer),
+		World:        cloneMap(room.world),
+		Revision:     room.revision,
+		Moves:        room.world.GetPossibleMoves(viewer.player.Position),
+		Round:        room.round,
+		MaxRounds:    room.maxRounds,
+		Log:          logCopy,
+		Noise:        noise,
+		Intruders:    intruders,
+		EndReason:    room.endReason,
 	}
 }
 

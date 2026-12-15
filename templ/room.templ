@@ -33,6 +33,11 @@ templ RoomPage(snapshot match.Snapshot, message string) {
 templ RoomState(snapshot match.Snapshot, message string) {
 	{{ charted := len(snapshot.World.Explored) }}
 	{{ items := roomItems(snapshot) }}
+	{{ inventory := inventoryItems(snapshot) }}
+	{{ targets := attackTargets(snapshot) }}
+	{{ intruders := visibleIntruders(snapshot) }}
+	{{ logEntries := recentLog(snapshot) }}
+	{{ canAct := viewerCanAct(snapshot) }}
 	<section
 		id="room-state"
 		class="room-state"
@@ -40,6 +45,12 @@ templ RoomState(snapshot match.Snapshot, message string) {
 		data-current-room={ coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }
 		data-revision={ strconv.FormatUint(snapshot.Revision, 10) }
 		data-status={ string(snapshot.Status) }
+		data-round={ strconv.Itoa(snapshot.Round) }
+		data-max-rounds={ strconv.Itoa(snapshot.MaxRounds) }
+		data-viewer-locked={ strconv.FormatBool(snapshot.Viewer.Locked) }
+		data-viewer-alive={ strconv.FormatBool(snapshot.Viewer.Player.Alive) }
+		data-locked-count={ strconv.Itoa(lockedLivingCount(snapshot)) }
+		data-living-count={ strconv.Itoa(livingPlayerCount(snapshot)) }
 		hx-swap="outerMorph"
 		aria-live="polite"
 	>
@@ -55,7 +66,15 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				<div class="room-meta-block">
 					<span class="meta-label">ROOM CODE · { snapshot.Code }</span>
 					<span class="room-status-line"><span class={ "status-indicator status-" + string(snapshot.Status) }></span>{ roomStatusLabel(snapshot.Status) } <span class="meta-divider-dot">·</span> { strconv.Itoa(len(snapshot.Players)) } / 8 CREW</span>
-					<span class="invite-address">Invite: /rooms/{ snapshot.Code }</span>
+					if snapshot.Status == match.Active {
+						<span class="header-round-line">
+							<span class="round-status" data-round-label>{ roundStatusLabel(snapshot) }</span>
+							<span class="meta-divider-dot">·</span>
+							<span class="lock-status" data-lock-label>{ lockedStatusLabel(snapshot) }</span>
+						</span>
+					} else {
+						<span class="invite-address">Invite: /rooms/{ snapshot.Code }</span>
+					}
 				</div>
 				<span class="header-divider" aria-hidden="true"></span>
 				<div class="viewer-meta">
@@ -79,6 +98,9 @@ templ RoomState(snapshot match.Snapshot, message string) {
 					<div class="module-title-group">
 						<h2 id="map-heading">SECTOR MAP</h2>
 						<span class="module-subtitle">{ fmt.Sprintf("%d × %d / LOCAL SCAN", snapshot.World.Width, snapshot.World.Length) }</span>
+						if snapshot.Status == match.Active {
+							<span class="module-round" data-module-round>{ roundCompactLabel(snapshot) } · { lockedLivingCount(snapshot) } / { livingPlayerCount(snapshot) } LOCKED</span>
+						}
 					</div>
 					<div class="chart-progress" aria-label={ fmt.Sprintf("%d of %d rooms charted", charted, snapshot.World.Width*snapshot.World.Length) }>
 						<span>{ fmt.Sprintf("%d / %d ROOMS CHARTED", charted, snapshot.World.Width*snapshot.World.Length) }</span>
@@ -87,35 +109,161 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				</header>
 				<div class="map-body">
 					<div class="chart-viewport">
-						@MapWithPlayers(snapshot.World, snapshot.Viewer.Player, mapPlayers(snapshot))
+						@MapWithPlayersAndState(snapshot.World, snapshot.Viewer.Player, mapPlayers(snapshot), snapshot.Intruders, snapshot.Noise)
 					</div>
 					<section class="room-readout" aria-labelledby="current-room-heading">
-						<p class="readout-eyebrow">CURRENT ROOM / { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</p>
-						<h3 id="current-room-heading">Sector { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</h3>
-						<p class="room-description">{ roomDescription(snapshot) }</p>
-						<div class="map-legend">
-							<p class="readout-section-title">CHART KEY</p>
-							<ul>
-								<li><span class="legend-player legend-viewer" aria-hidden="true">P{ strconv.Itoa(playerNumber(snapshot, snapshot.Viewer.ID)) }</span><span>Your position</span></li>
-								<li><span class="legend-player legend-crew" aria-hidden="true">P</span><span>Crew positions</span></li>
-								<li><span class="legend-wall legend-normal" aria-hidden="true"></span><span>Normal wall</span></li>
-								<li><span class="legend-wall legend-door" aria-hidden="true"></span><span>Door</span></li>
-								<li><span class="legend-wall legend-hidden" aria-hidden="true"></span><span>Hidden door</span></li>
-								<li><span class="legend-wall legend-damaged" aria-hidden="true"></span><span>Destructible wall</span></li>
-							</ul>
-						</div>
-						<div class={ roomSignalClass(snapshot) }>
-							<span>{ roomSignalTitle(snapshot) }</span>
-							<p>{ roomSignalCopy(snapshot) }</p>
+						<div class="readout-scroll">
+							<p class="readout-eyebrow">CURRENT ROOM / { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</p>
+							<h3 id="current-room-heading">Sector { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</h3>
+							<p class="room-description">{ roomDescription(snapshot) }</p>
+							if snapshot.Status == match.Finished {
+								<section class="result-panel" aria-labelledby="result-heading" data-result-panel data-end-reason={ snapshot.EndReason }>
+									<header class="result-header">
+										<p class="readout-section-title">EXPEDITION RESULT</p>
+										<p id="result-heading" class="result-title">Final report</p>
+										if snapshot.EndReason != "" {
+											<p class="result-reason">{ snapshot.EndReason }</p>
+										} else {
+											<p class="result-reason">The match ended.</p>
+										}
+									</header>
+									<ul class="result-list">
+										for _, participant := range snapshot.Players {
+											<li
+												class={ resultRowClass(participant) }
+												data-result-player-id={ participant.ID }
+												data-winner={ strconv.FormatBool(participant.Winner) }
+												data-objective-complete={ strconv.FormatBool(participant.ObjectiveComplete) }
+												data-alive={ strconv.FormatBool(participant.Player.Alive) }
+											>
+												<div class="result-row-head">
+													<span class="result-seat">P{ strconv.Itoa(playerNumber(snapshot, participant.ID)) }</span>
+													<span class="result-name">{ participant.Player.Name }</span>
+													<span class="result-username">{ "@" + participant.Username }</span>
+												</div>
+												<div class="result-role">
+													if roleLabel(participant.Player.Role) != "" {
+														<strong>{ roleLabel(participant.Player.Role) }</strong>
+														if roleObjective(participant.Player.Role) != "" {
+															<span>{ roleObjective(participant.Player.Role) }</span>
+														}
+													} else {
+														<span>No directive recorded.</span>
+													}
+												</div>
+												<div class="result-badges">
+													if participant.Winner {
+														<span class="result-badge result-badge-winner">WINNER</span>
+													}
+													if participant.ObjectiveComplete {
+														<span class="result-badge result-badge-complete">OBJECTIVE COMPLETE</span>
+													} else {
+														<span class="result-badge">OBJECTIVE INCOMPLETE</span>
+													}
+													if participant.Player.Alive {
+														<span class="result-badge result-badge-alive">ALIVE</span>
+													} else {
+														<span class="result-badge result-badge-inactive">INACTIVE</span>
+													}
+												</div>
+											</li>
+										}
+									</ul>
+								</section>
+							}
+							<div class={ actionBannerClass(snapshot) } data-action-banner data-locked={ strconv.FormatBool(snapshot.Viewer.Locked) } data-alive={ strconv.FormatBool(snapshot.Viewer.Player.Alive) }>
+								<div class="action-banner-head">
+									<span class="action-banner-title">{ actionBannerTitle(snapshot) }</span>
+									if snapshot.Status == match.Active {
+										<span class="lock-count" data-round-status>{ roundStatusLabel(snapshot) } · { lockedStatusLabel(snapshot) }</span>
+									}
+								</div>
+								<p>{ actionBannerCopy(snapshot) }</p>
+							</div>
+							if len(intruders) > 0 {
+								<section class="threat-panel" aria-label="Visible intruders">
+									<p class="readout-section-title">VISIBLE INTRUDERS</p>
+									<ul class="threat-list">
+										for _, intruder := range intruders {
+											<li class="threat-row" data-threat-id={ intruder.ID }>
+												<span class="threat-glyph" aria-hidden="true">!</span>
+												<span class="threat-copy">
+													<strong>{ intruder.Type } <span class="threat-id">{ intruder.ID }</span></strong>
+													<span>{ intruder.PositionLabel } · { strconv.Itoa(intruder.Health) } HP
+														if intruder.SameRoom {
+															<span> · IN THIS ROOM</span>
+														}
+													</span>
+												</span>
+											</li>
+										}
+									</ul>
+								</section>
+							}
+							if snapshot.Status == match.Active && snapshot.Viewer.Player.Alive && !snapshot.Viewer.Locked {
+								<section class="attack-panel" aria-label="Attack targets">
+									<p class="readout-section-title">ATTACK TARGETS</p>
+									if len(targets) > 0 {
+										<div class="attack-targets">
+											for _, target := range targets {
+												<form class="attack-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-target-kind={ target.Kind } data-target-id={ target.ID }>
+													<input type="hidden" name="action" value="attack"/>
+													<input type="hidden" name="target_kind" value={ target.Kind }/>
+													<input type="hidden" name="target_id" value={ target.ID }/>
+													<span class="attack-target-copy">
+														<strong>{ target.Label }</strong>
+														<span>{ target.Detail }</span>
+													</span>
+													<button type="submit" class="attack-button">Attack { target.Label }</button>
+												</form>
+											}
+										</div>
+									} else {
+										<p class="attack-empty">No living crew or intruders in this room to attack.</p>
+									}
+								</section>
+							}
+							<section class="event-log-panel" aria-label="Event log">
+								<p class="readout-section-title">EVENT LOG</p>
+								if len(logEntries) > 0 {
+									<ol class="event-log" data-event-log>
+										for _, entry := range logEntries {
+											<li>{ entry }</li>
+										}
+									</ol>
+								} else {
+									<p class="event-log-empty">No events yet.</p>
+								}
+							</section>
+							<div class="map-legend">
+								<p class="readout-section-title">CHART KEY</p>
+								<ul>
+									<li><span class="legend-player legend-viewer" aria-hidden="true">P{ strconv.Itoa(playerNumber(snapshot, snapshot.Viewer.ID)) }</span><span>Your position</span></li>
+									<li><span class="legend-player legend-crew" aria-hidden="true">P</span><span>Crew positions</span></li>
+									<li><span class="legend-wall legend-normal" aria-hidden="true"></span><span>Normal wall</span></li>
+									<li><span class="legend-wall legend-door" aria-hidden="true"></span><span>Door</span></li>
+									<li><span class="legend-wall legend-hidden" aria-hidden="true"></span><span>Hidden door</span></li>
+									<li><span class="legend-wall legend-damaged" aria-hidden="true"></span><span>Destructible wall</span></li>
+									<li><span class="legend-intruder" aria-hidden="true">!</span><span>Intruder</span></li>
+									<li><span class="legend-noise" aria-hidden="true">N</span><span>Noise</span></li>
+								</ul>
+							</div>
+							<div class={ roomSignalClass(snapshot) }>
+								<span>{ roomSignalTitle(snapshot) }</span>
+								<p>{ roomSignalCopy(snapshot) }</p>
+							</div>
 						</div>
 						<footer class="readout-controls">
 							<div class="move-control-area">
 								<span class="readout-section-title">NEXT MOVE</span>
-								<div class="direction-pad" role="group" aria-label="Movement controls">
-									@MovementForm(snapshot, "north", "N", snapshot.Moves.North.Possible)
-									@MovementForm(snapshot, "south", "S", snapshot.Moves.South.Possible)
-									@MovementForm(snapshot, "east", "E", snapshot.Moves.East.Possible)
-									@MovementForm(snapshot, "west", "W", snapshot.Moves.West.Possible)
+								<div class="move-inputs">
+									<div class="direction-pad" role="group" aria-label="Movement controls">
+										@MovementForm(snapshot, "north", "N", snapshot.Moves.North.Possible)
+										@MovementForm(snapshot, "south", "S", snapshot.Moves.South.Possible)
+										@MovementForm(snapshot, "east", "E", snapshot.Moves.East.Possible)
+										@MovementForm(snapshot, "west", "W", snapshot.Moves.West.Possible)
+									</div>
+									@WaitForm(snapshot)
 								</div>
 							</div>
 							<div class="game-action-area">
@@ -132,6 +280,11 @@ templ RoomState(snapshot match.Snapshot, message string) {
 										<form id="game-action" method="post" action={ "/rooms/" + snapshot.Code + "/finish" } hx-post={ "/rooms/" + snapshot.Code + "/finish" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button">
 											<button type="submit" class="game-action-button game-action-finish">Finish game</button>
 										</form>
+										if hostCanResolvePending(snapshot) {
+											<form id="resolve-action" method="post" action={ "/rooms/" + snapshot.Code + "/resolve" } hx-post={ "/rooms/" + snapshot.Code + "/resolve" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button">
+												<button id="action-resolve" type="submit" class="game-action-button game-action-resolve" title="Resolve now: unlocked living players wait." aria-label="Resolve waiting crew">Resolve waiting crew</button>
+											</form>
+										}
 									} else {
 										<p class="action-status">Explore the shared sector</p>
 									}
@@ -151,12 +304,13 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				<section class="directive-card" aria-labelledby="directive-heading">
 					<p class="directive-kicker">CURRENT DIRECTIVE</p>
 					<div class="directive-copy">
-						if snapshot.Viewer.Player.Role != "" {
+						if roleLabel(snapshot.Viewer.Player.Role) != "" {
 							<h2 id="directive-heading">{ roleLabel(snapshot.Viewer.Player.Role) }</h2>
 						} else {
 							<h2 id="directive-heading">Awaiting a directive</h2>
 						}
 						<p>{ directiveCopy(snapshot) }</p>
+						<span class="directive-status" data-directive-status>{ directiveStatus(snapshot) }</span>
 					</div>
 				</section>
 				<section class="crew-panel" aria-labelledby="crew-heading">
@@ -186,6 +340,9 @@ templ RoomState(snapshot match.Snapshot, message string) {
 									if participant.ID == snapshot.Viewer.ID {
 										<span class="you-badge">You</span>
 									}
+									if participant.Locked {
+										<span class="crew-lock-badge">Locked in</span>
+									}
 									<span class="crew-life-status">{ playerVitalsStatus(participant.Player) }</span>
 								</span>
 							</li>
@@ -207,6 +364,88 @@ templ RoomState(snapshot match.Snapshot, message string) {
 					</div>
 					<div class="strength-row"><span>STRENGTH</span><strong>{ fmt.Sprintf("%.2f×", snapshot.Viewer.Player.Strength) }</strong></div>
 				</section>
+				<section class="inventory-panel" aria-labelledby="inventory-heading" data-inventory-panel>
+					<header class="sidebar-panel-header inventory-header">
+						<h2 id="inventory-heading">INVENTORY</h2>
+						<span>{ fmt.Sprintf("%02d / 06", len(inventory)) }</span>
+					</header>
+					<div class="inventory-meta">
+						<span>KEYCARD:
+							if snapshot.Viewer.Player.FoundKeycard {
+								<span>RECOVERED</span>
+							} else {
+								<span>NOT FOUND</span>
+							}
+						</span>
+						<span>INTRUDERS DOWN: { strconv.Itoa(snapshot.Viewer.Player.IntrudersKilled) }</span>
+					</div>
+					if len(inventory) > 0 {
+						<ul class="inventory-list">
+							for _, item := range inventory {
+								<li class="inventory-item" data-inventory-item={ item.Type }>
+									<div class="inventory-item-head">
+										<span class={ "item-glyph item-glyph-" + item.Class } aria-hidden="true">{ item.Glyph }</span>
+										<span class="inventory-item-name">{ item.Name }</span>
+									</div>
+									<div class="inventory-actions">
+										if item.Passive {
+											<span class="inventory-token">Passive token</span>
+										} else if item.CanUse {
+											if item.NeedsDirection {
+												<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type }>
+													<input type="hidden" name="action" value="use_item"/>
+													<input type="hidden" name="item" value={ item.Type }/>
+													if canAct {
+														<select name="direction" class="inventory-direction" aria-label={ "Direction for " + item.Name }>
+															<option value="north">North</option>
+															<option value="south">South</option>
+															<option value="east">East</option>
+															<option value="west">West</option>
+														</select>
+														<button type="submit" class="inventory-button">Use</button>
+													} else {
+														<select name="direction" class="inventory-direction" aria-label={ "Direction for " + item.Name } disabled>
+															<option value="north">North</option>
+															<option value="south">South</option>
+															<option value="east">East</option>
+															<option value="west">West</option>
+														</select>
+														<button type="submit" class="inventory-button" disabled>Use</button>
+													}
+												</form>
+											} else {
+												<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type }>
+													<input type="hidden" name="action" value="use_item"/>
+													<input type="hidden" name="item" value={ item.Type }/>
+													if canAct {
+														<button type="submit" class="inventory-button">Use</button>
+													} else {
+														<button type="submit" class="inventory-button" disabled>Use</button>
+													}
+												</form>
+											}
+										}
+										<form class="inventory-form inventory-drop-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-drop-item={ item.Type }>
+											<input type="hidden" name="action" value="drop_item"/>
+											<input type="hidden" name="item" value={ item.Type }/>
+											if dropDisabled(snapshot) {
+												if roomFullForDrop(snapshot) {
+													<button type="submit" class="inventory-button inventory-drop-button" disabled title="Current room is full (6 items).">Drop</button>
+												} else {
+													<button type="submit" class="inventory-button inventory-drop-button" disabled title="Drop is unavailable right now.">Drop</button>
+												}
+											} else {
+												<button type="submit" class="inventory-button inventory-drop-button" title={ "Drop " + item.Name + " in the current room." }>Drop</button>
+											}
+										</form>
+									</div>
+								</li>
+							}
+						</ul>
+					} else {
+						<p class="inventory-empty">No carried items.</p>
+					}
+				</section>
 			</aside>
 		</div>
 		<section class="dock-outer" aria-label="Nearby room objects">
@@ -221,7 +460,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 						for slot := 0; slot < 6; slot++ {
 							if slot < len(items) {
 								{{ item := items[slot] }}
-								<button type="button" class={ quickSlotClass(slot) } data-quick-slot={ strconv.Itoa(slot) } data-room-code={ snapshot.Code } data-item-name={ item.Name } data-item-description={ item.Description } aria-pressed={ strconv.FormatBool(slot == 0) } aria-label={ fmt.Sprintf("Inspect %s in room slot %d", item.Name, slot+1) }>
+								<button type="button" class={ quickSlotClass(slot) } data-quick-slot={ strconv.Itoa(slot) } data-room-code={ snapshot.Code } data-item-name={ item.Name } data-item-description={ item.Description } data-item-type={ item.Type } aria-pressed={ strconv.FormatBool(slot == 0) } aria-label={ fmt.Sprintf("Inspect %s in room slot %d", item.Name, slot+1) }>
 									<span class="slot-topline"><span>{ strconv.Itoa(slot + 1) }</span><span>×1</span></span>
 									<span class={ "item-glyph item-glyph-" + item.Class } aria-hidden="true">{ item.Glyph }</span>
 									<span class="slot-item-name">{ item.Name }</span>
@@ -237,23 +476,40 @@ templ RoomState(snapshot match.Snapshot, message string) {
 					</div>
 				</div>
 				<div class="item-detail" data-item-detail>
+					<div class="item-detail-main">
+						if len(items) > 0 {
+							{{ item := items[0] }}
+							<span class={ "item-detail-glyph item-glyph-" + item.Class } aria-hidden="true"><span data-detail-glyph>{ item.Glyph }</span></span>
+							<div class="item-detail-copy">
+								<span class="item-detail-label">LOCAL SALVAGE · ROOM OBJECT</span>
+								<strong data-detail-name>{ item.Name }</strong>
+								<p data-detail-description>{ item.Description }</p>
+							</div>
+							<button type="button" class="inspect-button" data-inspect-trigger>Inspect</button>
+						} else {
+							<span class="item-detail-glyph item-detail-empty" aria-hidden="true"><span data-detail-glyph>—</span></span>
+							<div class="item-detail-copy">
+								<span class="item-detail-label">LOCAL SCAN</span>
+								<strong data-detail-name>No room objects</strong>
+								<p data-detail-description>This room has no available objects.</p>
+							</div>
+							<button type="button" class="inspect-button" data-inspect-trigger disabled>Inspect</button>
+						}
+					</div>
 					if len(items) > 0 {
-						{{ item := items[0] }}
-						<span class={ "item-detail-glyph item-glyph-" + item.Class } aria-hidden="true"><span data-detail-glyph>{ item.Glyph }</span></span>
-						<div class="item-detail-copy">
-							<span class="item-detail-label">LOCAL SALVAGE · ROOM OBJECT</span>
-							<strong data-detail-name>{ item.Name }</strong>
-							<p data-detail-description>{ item.Description }</p>
+						<div class="pickup-actions" aria-label="Pick up room items">
+							for _, item := range items {
+								<form class="pickup-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-pickup-item={ item.Type }>
+									<input type="hidden" name="action" value="pickup"/>
+									<input type="hidden" name="item" value={ item.Type }/>
+									if pickupDisabled(snapshot) {
+										<button type="submit" class="pickup-button" disabled>Pick up { item.Name }</button>
+									} else {
+										<button type="submit" class="pickup-button">Pick up { item.Name }</button>
+									}
+								</form>
+							}
 						</div>
-						<button type="button" class="inspect-button" data-inspect-trigger>Inspect</button>
-					} else {
-						<span class="item-detail-glyph item-detail-empty" aria-hidden="true"><span data-detail-glyph>—</span></span>
-						<div class="item-detail-copy">
-							<span class="item-detail-label">LOCAL SCAN</span>
-							<strong data-detail-name>No room objects</strong>
-							<p data-detail-description>This room has no available objects.</p>
-						</div>
-						<button type="button" class="inspect-button" data-inspect-trigger disabled>Inspect</button>
 					}
 				</div>
 			</div>
@@ -274,11 +530,23 @@ templ InspectDialog() {
 
 templ MovementForm(snapshot match.Snapshot, direction, label string, possible bool) {
 	<form id={ "move-" + direction } method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button">
+		<input type="hidden" name="action" value="move"/>
 		<input type="hidden" name="direction" value={ direction }/>
-		if possible && snapshot.Status == match.Active {
+		if possible && viewerCanAct(snapshot) {
 			<button type="submit" aria-label={ "Move " + direction } title={ "Move " + direction }>{ label }</button>
 		} else {
 			<button type="submit" aria-label={ "Move " + direction } title={ "Move " + direction } disabled>{ label }</button>
+		}
+	</form>
+}
+
+templ WaitForm(snapshot match.Snapshot) {
+	<form id="action-wait" class="wait-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button">
+		<input type="hidden" name="action" value="wait"/>
+		if viewerCanAct(snapshot) {
+			<button type="submit" class="wait-button" aria-label="Wait" title="Wait">Wait</button>
+		} else {
+			<button type="submit" class="wait-button" aria-label="Wait" title="Wait" disabled>Wait</button>
 		}
 	</form>
 }
@@ -301,13 +569,17 @@ func roomStatusLabel(status match.Status) string {
 func mapPlayers(snapshot match.Snapshot) []MapPlayer {
 	players := make([]MapPlayer, 0, len(snapshot.Players))
 	for index, participant := range snapshot.Players {
+		number := participant.Seat
+		if number <= 0 {
+			number = index + 1
+		}
 		players = append(players, MapPlayer{
 			ID:       participant.ID,
 			Name:     participant.Player.Name,
 			Position: participant.Player.Position,
 			IsViewer: participant.ID == snapshot.Viewer.ID,
 			Alive:    participant.Player.Alive,
-			Number:   index + 1,
+			Number:   number,
 		})
 	}
 	return players

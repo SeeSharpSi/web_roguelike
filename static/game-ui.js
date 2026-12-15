@@ -37,6 +37,12 @@
 			target.getAttribute("hx-swap") === "outerMorph";
 	}
 
+	function actionControlsLocked(state) {
+		return state.dataset.status !== "active" ||
+			state.dataset.viewerAlive === "false" ||
+			state.dataset.viewerLocked === "true";
+	}
+
 	function revisionValue(value) {
 		if (typeof value !== "string" || !/^\d+$/.test(value)) {
 			return null;
@@ -399,15 +405,25 @@
 		const ctx = event.detail && event.detail.ctx;
 		const state = roomState();
 		const sourceID = ctx?.sourceElement?.id;
-		if (!state || !isRoomStateRoot(state) || ctx?.target !== state || !movementFormIDs.has(sourceID) ||
-			!state.querySelector(`.direction-pad form#${sourceID}`)) {
+		if (!state || !isRoomStateRoot(state) || ctx?.target !== state) {
 			return;
 		}
 
 		// HTMX emits finally:request before reenabling request-disabled controls.
 		queueMicrotask(function () {
 			const current = roomState();
-			if (!current || !isRoomStateRoot(current) || !movementAvailability) {
+			if (!current || !isRoomStateRoot(current)) {
+				return;
+			}
+
+			if (actionControlsLocked(current)) {
+				for (const button of current.querySelectorAll("form[hx-post$='/actions'] button[type='submit']")) {
+					button.disabled = true;
+				}
+			}
+
+			if (!movementAvailability || !movementFormIDs.has(sourceID) ||
+				!current.querySelector(`.direction-pad form#${sourceID}`)) {
 				return;
 			}
 

@@ -12,31 +12,47 @@ Rooms use one shared map. The host starts and finishes the game. All room and se
 
 Usernames are case-insensitive, with surrounding whitespace ignored, and identify players within one room. Each room holds up to eight players. New players join while the room is in the lobby; existing players can reconnect during play or after the game finishes. When the host leaves, another remaining player becomes the host.
 
-On first join, each player receives a random character name, starting health from 83 to 100, stamina from 50 to 100, and a directive. The interface shows the character name, while the username remains the reconnect identity. Reconnecting preserves the character and its current state.
+On first join, each player receives a random character name, starting health from 83 to 100, stamina from 50 to 100, and strength from 0.80 to 1.00. Hidden role and placeholder objective are assigned only when the host starts the game. Roles and objectives stay hidden from other players until the game is Finished, when results reveal all roles, objectives, winners, and the end reason. The interface shows the character name, while the username remains the reconnect identity. Reconnecting preserves the character and its current state.
+
+## Gameplay
+
+Players act in simultaneous lock-in rounds. During an active game, each living player locks one action per round. Locked actions are hidden from other players, dead players are skipped, and the round resolves atomically once every living player has locked an action. Rounds auto-advance after resolution. The game ends after round 20, when all crew are dead, or when the host finishes the game.
+
+Players join in the lobby, move together on one shared map, and track items in an inventory capped at 6 items. Rooms hold at most 6 items. On start, placeholder roles are assigned: eliminate a target seat, kill an intruder, chart at least 20 rooms as a crew, recover a keycard and stay alive, or survive. Single-player games exclude the targeted kill-player role.
+
+Placeholder items spawn at most one per room from `med_gel`, `charge`, `keycard`, and `clapper`, and drops obey the 6-item room cap. Effects are placeholder rules: `med_gel` restores 25 health up to 100, `charge` destroys a destructible wall in the chosen direction, `clapper` throws noise into an adjacent passable room, and `keycard` is a passive objective token. If any player has the keycard objective and no keycard exists on the map, a reachable keycard is added away from the start room.
+
+Placeholder intruders spawn in rooms farthest from the start. After crew actions resolve, an intruder attacks a living player in its room if present; otherwise it moves toward the highest-noise room, or toward the nearest living player when no noise remains. Noise decays by one each round; moving, attacking, blasting a wall with a charge, and throwing a clapper add noise. Only charted rooms show intruders and noise values in snapshots and on the chart.
 
 ## Routes
 
+- `GET /healthz`: Plain-text health check used by container monitoring.
 - `GET /`: Create or join room forms.
 - `POST /rooms`: Create a room.
 - `POST /rooms/join` and `POST /rooms/{code}/join`: Join or reconnect.
 - `GET /rooms/{code}`: Room page or join form.
 - `GET /rooms/{code}/state`: Current room fragment.
 - `GET /rooms/{code}/events`: Authorized SSE stream of room changes.
-- `POST /rooms/{code}/start`: The host starts the game.
-- `POST /rooms/{code}/actions`: Move the current player using a `direction` form field.
+- `POST /rooms/{code}/start`: The host starts the game and assigns roles and objectives.
+- `POST /rooms/{code}/actions`: Lock one action for the current player. Form fields are `action` (`move`, `wait`, `pickup`, `drop_item`, `use_item`, or `attack`; blank defaults to `move`), `direction` (`north`, `south`, `east`, or `west`), `item` (`med_gel`, `charge`, `keycard`, or `clapper`), `target_kind` (`player` or `intruder`), and `target_id`.
+- `POST /rooms/{code}/resolve`: Host-only; fills missing living actions with `wait` and resolves the round. This is the host's AFK escape.
 - `POST /rooms/{code}/finish`: The host finishes the game.
 - `POST /rooms/{code}/leave`: Abandon the current player.
 - `GET /test`: Template demo.
 
 ## Interface
 
-The tactical interface follows the `web_roguelike` Paper mockup, with white normal walls, blue doors, and red destructible walls. Chart columns use letters, and row numbers run from top to bottom. Crew positions, exploration progress, and player vitals update from the shared match state. The object dock lists items in the current room.
+The tactical interface follows the `web_roguelike` Paper mockup, with white normal walls, blue doors, purple hidden doors, and red destructible walls. Chart columns use letters, and row numbers run from top to bottom. Crew positions, exploration progress, and player vitals update from the shared match state. The object dock lists items in the current room. The active interface also shows the current round and locked-in count, move/wait and pickup/use/drop/attack controls, inventory, visible-intruder threat panel, event log, results panel, and intruder and noise map markers.
 
 Desktop layouts fill the available viewport height, with the object dock at the bottom. The chart, text, and controls grow together on larger displays. Smaller screens stack the panels and allow scrolling.
 
 The interface uses vendored HTMX 4.0.0 and its `hx-sse` extension. Each room page keeps one SSE connection open. Match changes push a fresh, player-specific snapshot, which HTMX morphs into the existing interface. Idle connections receive transport keepalive comments without refreshing the interface. Reconnecting streams receive the latest snapshot, and replaced sessions return to the room's join page.
 
 The vendored SSE extension includes a local fix for rejected reader cancellation during stream cleanup.
+
+## Container
+
+The repository includes a multi-stage `Dockerfile`, `.dockerignore`, and `.forgejo/workflows/container.yml` for publishing `git.skrittle.net/rebel_alliance/rune` from the `main` branch. The image runs as non-root user `rune`, listens on `0.0.0.0:8080` inside the container, serves `GET /healthz`, and copies the static assets into `/app/static`.
 
 ## Verification
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,13 @@ func TestErrorStatusMappings(t *testing.T) {
 		{name: "not member", err: match.ErrNotMember, want: http.StatusUnauthorized},
 		{name: "invalid username", err: match.ErrInvalidUsername, want: http.StatusUnprocessableEntity},
 		{name: "invalid move", err: match.ErrInvalidMove, want: http.StatusUnprocessableEntity},
+		{name: "invalid action", err: match.ErrInvalidAction, want: http.StatusUnprocessableEntity},
 		{name: "not host", err: match.ErrNotHost, want: http.StatusForbidden},
 		{name: "room full", err: match.ErrRoomFull, want: http.StatusConflict},
 		{name: "game started", err: match.ErrGameStarted, want: http.StatusConflict},
 		{name: "not active", err: match.ErrNotActive, want: http.StatusConflict},
 		{name: "already in room", err: match.ErrAlreadyInRoom, want: http.StatusConflict},
+		{name: "already locked", err: match.ErrAlreadyLocked, want: http.StatusConflict},
 		{name: "room limit", err: match.ErrRoomLimit, want: http.StatusTooManyRequests},
 		{name: "closed", err: match.ErrClosed, want: http.StatusGone},
 		{name: "wrapped closed", err: fmt.Errorf("leave failed: %w", match.ErrClosed), want: http.StatusGone},
@@ -50,6 +53,7 @@ func TestRenderJoinErrorStatuses(t *testing.T) {
 		{name: "closed", err: match.ErrClosed, want: http.StatusGone},
 		{name: "not found", err: match.ErrRoomNotFound, want: http.StatusNotFound},
 		{name: "already in room", err: match.ErrAlreadyInRoom, want: http.StatusConflict},
+		{name: "already locked", err: match.ErrAlreadyLocked, want: http.StatusConflict},
 		{name: "room limit", err: match.ErrRoomLimit, want: http.StatusTooManyRequests},
 	}
 	for _, tc := range cases {
@@ -112,5 +116,87 @@ func TestHeartbeatIntervalDefaults(t *testing.T) {
 	}
 	if defaultHeartbeatInterval != 15*time.Second {
 		t.Fatalf("default heartbeat interval = %v, want 15s", defaultHeartbeatInterval)
+	}
+}
+
+func TestParseActionForm(t *testing.T) {
+	cases := []struct {
+		name string
+		form url.Values
+		want match.Action
+	}{
+		{
+			name: "blank action defaults to move and preserves direction normalization",
+			form: url.Values{"direction": {" North "}},
+			want: match.Action{Kind: match.ActionMove, Direction: "north"},
+		},
+		{
+			name: "blank action with blank direction remains invalid move payload",
+			form: url.Values{},
+			want: match.Action{Kind: match.ActionMove},
+		},
+		{
+			name: "all fields trimmed and lowercased",
+			form: url.Values{
+				"action":      {" Attack "},
+				"direction":   {" East "},
+				"item":        {" Med_Gel "},
+				"target_kind": {" Player "},
+				"target_id":   {" p2 "},
+			},
+			want: match.Action{
+				Kind:       match.ActionAttack,
+				Direction:  "east",
+				Item:       "Med_Gel",
+				TargetKind: match.TargetPlayer,
+				TargetID:   "p2",
+			},
+		},
+		{
+			name: "wait action ignores unrelated fields except trimming",
+			form: url.Values{
+				"action": {" WAIT "},
+				"item":   {" charge "},
+			},
+			want: match.Action{Kind: match.ActionWait, Item: "charge"},
+		},
+		{
+			name: "use item action",
+			form: url.Values{
+				"action":    {" USE_ITEM "},
+				"item":      {" clapper "},
+				"direction": {" West "},
+			},
+			want: match.Action{Kind: match.ActionUseItem, Item: "clapper", Direction: "west"},
+		},
+		{
+			name: "drop and pickup actions",
+			form: url.Values{
+				"action": {"drop_item"},
+				"item":   {" keycard"},
+			},
+			want: match.Action{Kind: match.ActionDropItem, Item: "keycard"},
+		},
+		{
+			name: "intruder target kind lowercased",
+			form: url.Values{
+				"action":      {"attack"},
+				"target_kind": {" INTRUDER "},
+				"target_id":   {" intruder-1 "},
+			},
+			want: match.Action{Kind: match.ActionAttack, TargetKind: match.TargetIntruder, TargetID: "intruder-1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/rooms/ABCDEF/actions", strings.NewReader(tc.form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if err := request.ParseForm(); err != nil {
+				t.Fatalf("ParseForm error = %v", err)
+			}
+			if got := parseActionForm(request); got != tc.want {
+				t.Fatalf("parseActionForm() = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

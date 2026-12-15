@@ -1,0 +1,8 @@
+.git/
+.gitignore
+.idea/
+video-demo/
+web_roguelike
+*.log
+.env
+.env.*

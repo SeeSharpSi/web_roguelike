@@ -239,14 +239,16 @@ func notificationFixture() (*Registry, string) {
 		id:              "host",
 		username:        "Host",
 		usernameKey:     "host",
-		player:          game.Player{Alive: true, Position: game.Pos{X: 0, Y: 0}},
+		Seat:            1,
+		player:          game.Player{Alive: true, Health: 100, Position: game.Pos{X: 0, Y: 0}},
 		activeSessionID: "host-session",
 	}
 	member := &participant{
 		id:              "member",
 		username:        "Member",
 		usernameKey:     "member",
-		player:          game.Player{Alive: true, Position: game.Pos{X: 0, Y: 0}},
+		Seat:            2,
+		player:          game.Player{Alive: true, Health: 100, Position: game.Pos{X: 0, Y: 0}},
 		activeSessionID: "member-session",
 	}
 	start := &game.Room{EWall: game.Wall{Type: game.WallEmpty}, Items: []game.Item{{Type: "start"}}}

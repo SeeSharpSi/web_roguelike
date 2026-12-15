@@ -17,15 +17,37 @@ type hudWall struct {
 }
 
 type hudItem struct {
-	Name        string
-	Glyph       string
-	Class       string
-	Description string
+	Type           string
+	Name           string
+	Glyph          string
+	Class          string
+	Description    string
+	CanUse         bool
+	NeedsDirection bool
+	Passive        bool
+}
+
+type hudAttackTarget struct {
+	Kind   string
+	ID     string
+	Label  string
+	Detail string
+}
+
+type hudIntruder struct {
+	ID            string
+	Type          string
+	Health        int
+	PositionLabel string
+	SameRoom      bool
 }
 
 func playerNumber(snapshot match.Snapshot, playerID string) int {
 	for index, player := range snapshot.Players {
 		if player.ID == playerID {
+			if player.Seat > 0 {
+				return player.Seat
+			}
 			return index + 1
 		}
 	}
@@ -152,14 +174,176 @@ func roomSignalCopy(snapshot match.Snapshot) string {
 }
 
 func directiveCopy(snapshot match.Snapshot) string {
-	if snapshot.Viewer.Player.Role != "" {
+	if roleLabel(snapshot.Viewer.Player.Role) != "" {
+		if objective := roleObjective(snapshot.Viewer.Player.Role); objective != "" {
+			return objective
+		}
 		return "Follow your assigned objective while exploring the shared sector."
 	}
 	return "No role assigned. Explore to reveal more of the shared sector."
 }
 
+func directiveStatus(snapshot match.Snapshot) string {
+	if roleLabel(snapshot.Viewer.Player.Role) == "" {
+		return "AWAITING DIRECTIVE"
+	}
+	switch snapshot.Status {
+	case match.Finished:
+		if snapshot.Viewer.Winner {
+			return "WINNER · OBJECTIVE COMPLETE"
+		}
+		if snapshot.Viewer.ObjectiveComplete {
+			return "OBJECTIVE COMPLETE"
+		}
+		return "OBJECTIVE INCOMPLETE"
+	case match.Active:
+		if !snapshot.Viewer.Player.Alive {
+			return "INACTIVE"
+		}
+		if snapshot.Viewer.Locked {
+			return "ACTION LOCKED"
+		}
+		return "IN PROGRESS"
+	case match.Lobby:
+		return "PENDING START"
+	default:
+		return ""
+	}
+}
+
 func roleLabel(role game.Role) string {
-	return strings.TrimSpace(string(role))
+	return strings.TrimSpace(role.Label())
+}
+
+func roleObjective(role game.Role) string {
+	return strings.TrimSpace(role.ObjectiveText())
+}
+
+func livingPlayerCount(snapshot match.Snapshot) int {
+	count := 0
+	for _, participant := range snapshot.Players {
+		if participant.Player.Alive {
+			count++
+		}
+	}
+	return count
+}
+
+func lockedLivingCount(snapshot match.Snapshot) int {
+	count := 0
+	for _, participant := range snapshot.Players {
+		if participant.Player.Alive && participant.Locked {
+			count++
+		}
+	}
+	return count
+}
+
+func roundStatusLabel(snapshot match.Snapshot) string {
+	if snapshot.MaxRounds > 0 {
+		return fmt.Sprintf("Round %d / %d", snapshot.Round, snapshot.MaxRounds)
+	}
+	return fmt.Sprintf("Round %d", snapshot.Round)
+}
+
+func roundCompactLabel(snapshot match.Snapshot) string {
+	if snapshot.MaxRounds > 0 {
+		return fmt.Sprintf("ROUND %d / %d", snapshot.Round, snapshot.MaxRounds)
+	}
+	return fmt.Sprintf("ROUND %d", snapshot.Round)
+}
+
+func lockedStatusLabel(snapshot match.Snapshot) string {
+	return fmt.Sprintf("%d / %d LOCKED IN", lockedLivingCount(snapshot), livingPlayerCount(snapshot))
+}
+
+func viewerCanAct(snapshot match.Snapshot) bool {
+	return snapshot.Status == match.Active && snapshot.Viewer.Player.Alive && !snapshot.Viewer.Locked
+}
+
+func hostCanResolvePending(snapshot match.Snapshot) bool {
+	return snapshot.Status == match.Active &&
+		snapshot.Viewer.ID == snapshot.HostPlayerID &&
+		livingPlayerCount(snapshot) > lockedLivingCount(snapshot)
+}
+
+func roomItemCount(snapshot match.Snapshot) int {
+	room := currentRoom(snapshot)
+	if room == nil {
+		return 0
+	}
+	return len(room.Items)
+}
+
+func roomFullForDrop(snapshot match.Snapshot) bool {
+	return roomItemCount(snapshot) >= match.MaxRoomItems
+}
+
+func dropDisabled(snapshot match.Snapshot) bool {
+	return !viewerCanAct(snapshot) || roomFullForDrop(snapshot)
+}
+
+func actionBannerClass(snapshot match.Snapshot) string {
+	if snapshot.Status == match.Active {
+		if !snapshot.Viewer.Player.Alive {
+			return "action-status-panel action-banner action-banner-inactive"
+		}
+		if snapshot.Viewer.Locked {
+			return "action-status-panel action-banner action-banner-locked"
+		}
+		return "action-status-panel action-banner action-banner-open"
+	}
+	if snapshot.Status == match.Finished {
+		return "action-status-panel action-banner action-banner-finished"
+	}
+	return "action-status-panel action-banner"
+}
+
+func actionBannerTitle(snapshot match.Snapshot) string {
+	if snapshot.Status == match.Active {
+		if !snapshot.Viewer.Player.Alive {
+			return "INACTIVE"
+		}
+		if snapshot.Viewer.Locked {
+			return "ACTION LOCKED — WAITING FOR CREW"
+		}
+		return "SELECT AN ACTION"
+	}
+	switch snapshot.Status {
+	case match.Lobby:
+		return "LOBBY"
+	case match.Finished:
+		return "GAME FINISHED"
+	case match.Closed:
+		return "ROOM CLOSED"
+	default:
+		return string(snapshot.Status)
+	}
+}
+
+func actionBannerCopy(snapshot match.Snapshot) string {
+	if snapshot.Status == match.Active {
+		if !snapshot.Viewer.Player.Alive {
+			return "You are inactive. Spectating the remaining crew."
+		}
+		if snapshot.Viewer.Locked {
+			return "Your action is locked in. Waiting for the living crew to lock in."
+		}
+		return "Choose one action. It locks in until the round resolves."
+	}
+	switch snapshot.Status {
+	case match.Lobby:
+		return "Waiting for the host to start the expedition."
+	case match.Finished:
+		if strings.TrimSpace(snapshot.EndReason) != "" {
+			return snapshot.EndReason
+		}
+		return "Final results are posted."
+	case match.Closed:
+		return "This room is no longer available."
+	default:
+		return ""
+	}
 }
 
 func playerRowClass(player match.ParticipantView, snapshot match.Snapshot) string {
@@ -206,39 +390,145 @@ func roomItems(snapshot match.Snapshot) []hudItem {
 	return items
 }
 
+func inventoryItems(snapshot match.Snapshot) []hudItem {
+	inventory := snapshot.Viewer.Player.Inventory
+	items := make([]hudItem, 0, len(inventory))
+	for _, item := range inventory {
+		view, ok := describeItem(item.Type)
+		if ok {
+			items = append(items, view)
+		}
+	}
+	return items
+}
+
+func pickupDisabled(snapshot match.Snapshot) bool {
+	return !viewerCanAct(snapshot) || len(snapshot.Viewer.Player.Inventory) >= game.MaxInventory
+}
+
 func describeItem(itemType game.ItemType) (hudItem, bool) {
 	switch itemType {
 	case game.ItemKeycard:
 		return hudItem{
+			Type:        string(game.ItemKeycard),
 			Name:        "Keycard",
 			Glyph:       "K",
 			Class:       "keycard",
 			Description: "An access card recovered from this room.",
+			Passive:     true,
 		}, true
 	case game.ItemMedGel:
 		return hudItem{
+			Type:        string(game.ItemMedGel),
 			Name:        "Med gel",
 			Glyph:       "+",
 			Class:       "med-gel",
 			Description: "Medical supplies discovered in the current room.",
+			CanUse:      true,
 		}, true
 	case game.ItemCharge:
 		return hudItem{
-			Name:        "Charge",
-			Glyph:       "II",
-			Class:       "charge",
-			Description: "A compact explosive charge.",
+			Type:           string(game.ItemCharge),
+			Name:           "Charge",
+			Glyph:          "II",
+			Class:          "charge",
+			Description:    "A compact explosive charge.",
+			CanUse:         true,
+			NeedsDirection: true,
 		}, true
 	case game.ItemClapper:
 		return hudItem{
-			Name:        "Clapper",
-			Glyph:       "O",
-			Class:       "clapper",
-			Description: "An acoustic decoy recovered from this room.",
+			Type:           string(game.ItemClapper),
+			Name:           "Clapper",
+			Glyph:          "O",
+			Class:          "clapper",
+			Description:    "An acoustic decoy recovered from this room.",
+			CanUse:         true,
+			NeedsDirection: true,
 		}, true
 	default:
 		return hudItem{}, false
 	}
+}
+
+func attackTargets(snapshot match.Snapshot) []hudAttackTarget {
+	if !viewerCanAct(snapshot) {
+		return nil
+	}
+	position := snapshot.Viewer.Player.Position
+	targets := make([]hudAttackTarget, 0)
+	for _, participant := range snapshot.Players {
+		if participant.ID == snapshot.Viewer.ID || !participant.Player.Alive || participant.Player.Position != position {
+			continue
+		}
+		targets = append(targets, hudAttackTarget{
+			Kind:   string(match.TargetPlayer),
+			ID:     participant.ID,
+			Label:  participant.Player.Name,
+			Detail: fmt.Sprintf("P%d · @%s · %d HP", playerNumber(snapshot, participant.ID), participant.Username, participant.Player.Health),
+		})
+	}
+	for _, intruder := range snapshot.Intruders {
+		if !intruder.Alive || intruder.Position != position {
+			continue
+		}
+		targets = append(targets, hudAttackTarget{
+			Kind:   string(match.TargetIntruder),
+			ID:     intruder.ID,
+			Label:  "Intruder",
+			Detail: fmt.Sprintf("%s · %d HP", intruder.ID, intruder.Health),
+		})
+	}
+	return targets
+}
+
+func visibleIntruders(snapshot match.Snapshot) []hudIntruder {
+	intruders := make([]hudIntruder, 0, len(snapshot.Intruders))
+	for _, intruder := range snapshot.Intruders {
+		if !intruder.Alive {
+			continue
+		}
+		kind := "Intruder"
+		if intruder.Type == game.EnemyHuman {
+			kind = "Human intruder"
+		} else if intruder.Type == game.EnemyAlien {
+			kind = "Alien intruder"
+		}
+		intruders = append(intruders, hudIntruder{
+			ID:            intruder.ID,
+			Type:          kind,
+			Health:        intruder.Health,
+			PositionLabel: coordinateLabel(intruder.Position, snapshot.World.Length),
+			SameRoom:      intruder.Position == snapshot.Viewer.Player.Position,
+		})
+	}
+	return intruders
+}
+
+func recentLog(snapshot match.Snapshot) []string {
+	const maxVisibleLogEntries = 20
+	start := 0
+	if len(snapshot.Log) > maxVisibleLogEntries {
+		start = len(snapshot.Log) - maxVisibleLogEntries
+	}
+	entries := make([]string, 0, len(snapshot.Log)-start)
+	for i := len(snapshot.Log) - 1; i >= start; i-- {
+		entries = append(entries, snapshot.Log[i])
+	}
+	return entries
+}
+
+func resultRowClass(participant match.ParticipantView) string {
+	class := "result-row"
+	if participant.Winner {
+		class += " result-row-winner"
+	} else if participant.ObjectiveComplete {
+		class += " result-row-complete"
+	}
+	if !participant.Player.Alive {
+		class += " result-row-dead"
+	}
+	return class
 }
 
 func quickSlotClass(slot int) string {

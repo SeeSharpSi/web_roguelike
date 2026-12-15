@@ -4,13 +4,16 @@ import "math/rand/v2"
 
 // A struct that contains player stats
 type Player struct {
-	Name     string
-	Alive    bool
-	Health   int
-	Strength float64 // Stength is a multiplier
-	Stamina  int
-	Position Pos
-	Role     Role
+	Name            string
+	Alive           bool
+	Health          int
+	Strength        float64 // Stength is a multiplier
+	Stamina         int
+	Position        Pos
+	Role            Role
+	Inventory       []Item
+	FoundKeycard    bool
+	IntrudersKilled int
 }
 
 type Map struct {
@@ -51,13 +54,16 @@ type Wall struct {
 
 func (p *Player) Generate_player(rngs ...*rand.Rand) {
 	rng := generationRand(rngs...)
-	p.Position = Pos{}
 	p.Name = characterNames[rng.IntN(len(characterNames))]
 	p.Alive = true
 	p.Health = 83 + rng.IntN(18)
 	p.Strength = float64(80+rng.IntN(21)) / 100
 	p.Stamina = 50 + rng.IntN(51)
-	p.Role = characterRoles[rng.IntN(len(characterRoles))]
+	p.Position = Pos{}
+	p.Role = Role{}
+	p.Inventory = nil
+	p.FoundKeycard = false
+	p.IntrudersKilled = 0
 }
 
 func generationRand(rngs ...*rand.Rand) *rand.Rand {

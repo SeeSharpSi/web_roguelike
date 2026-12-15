@@ -10,6 +10,8 @@
   --map-wall-destructible: #D85B52;
   --map-marker-viewer: #F2B51D;
   --map-marker-crew: #E8DEC3;
+  --map-marker-intruder: #D85B52;
+  --map-noise: #F2B51D;
   --map-marker-ink: #0D171C;
   --map-label-muted: #758B90;
 }
@@ -225,6 +227,53 @@
 .map-marker-group-badge.with-viewer .map-marker-label {
   font-size: calc(6 * var(--ui-unit, 1px));
   line-height: calc(6 * var(--ui-unit, 1px));
+}
+
+
+.intruder-marker {
+  align-items: center;
+  background-color: var(--map-marker-intruder, #D85B52);
+  border: calc(1 * var(--ui-unit, 1px)) solid var(--map-marker-ink, #0D171C);
+  bottom: calc(1 * var(--ui-unit, 1px));
+  box-sizing: border-box;
+  display: flex;
+  height: calc(16 * var(--ui-unit, 1px));
+  justify-content: center;
+  pointer-events: auto;
+  position: absolute;
+  right: calc(1 * var(--ui-unit, 1px));
+  transform: rotate(45deg);
+  width: calc(16 * var(--ui-unit, 1px));
+  z-index: 5;
+}
+
+.intruder-marker-label {
+  color: var(--map-marker-ink, #0D171C);
+  font-size: calc(9 * var(--ui-unit, 1px));
+  font-weight: 800;
+  line-height: calc(9 * var(--ui-unit, 1px));
+  pointer-events: none;
+  transform: rotate(-45deg);
+}
+
+.noise-badge {
+  align-items: center;
+  background-color: rgb(11 21 25 / 82%);
+  border: calc(1 * var(--ui-unit, 1px)) solid var(--map-noise, #F2B51D);
+  color: var(--map-noise, #F2B51D);
+  display: flex;
+  font-size: calc(8 * var(--ui-unit, 1px));
+  font-weight: 800;
+  height: calc(13 * var(--ui-unit, 1px));
+  justify-content: center;
+  left: calc(1 * var(--ui-unit, 1px));
+  line-height: calc(9 * var(--ui-unit, 1px));
+  min-width: calc(13 * var(--ui-unit, 1px));
+  padding: 0 calc(2 * var(--ui-unit, 1px));
+  pointer-events: none;
+  position: absolute;
+  top: calc(1 * var(--ui-unit, 1px));
+  z-index: 5;
 }
 
 .map-marker-accessible-player {
