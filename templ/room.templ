@@ -58,13 +58,15 @@ templ RoomState(snapshot match.Snapshot, message string) {
 			<a class="mission-brand" href="/" aria-label="The Hollow Sector, return to rooms">
 				<span class="brand-emblem" aria-hidden="true"><span>07</span></span>
 				<span class="brand-copy">
-					<span class="entry-kicker">DEEP-SPACE EXPEDITION</span>
+					<span class="brand-kicker-row">
+						<span class="entry-kicker">DEEP-SPACE EXPEDITION</span>
+						<span class="brand-room-code">{ snapshot.Code }</span>
+					</span>
 					<span class="brand-wordmark">THE HOLLOW SECTOR</span>
 				</span>
 			</a>
 			<div class="mission-meta">
 				<div class="room-meta-block">
-					<span class="meta-label">ROOM CODE · { snapshot.Code }</span>
 					<span class="room-status-line"><span class={ "status-indicator status-" + string(snapshot.Status) }></span>{ roomStatusLabel(snapshot.Status) } <span class="meta-divider-dot">·</span> { strconv.Itoa(len(snapshot.Players)) } / 8 CREW</span>
 					if snapshot.Status == match.Active {
 						<span class="header-round-line">
@@ -72,18 +74,12 @@ templ RoomState(snapshot match.Snapshot, message string) {
 							<span class="meta-divider-dot">·</span>
 							<span class="lock-status" data-lock-label>{ lockedStatusLabel(snapshot) }</span>
 						</span>
-					} else {
-						<span class="invite-address">Invite: /rooms/{ snapshot.Code }</span>
 					}
 				</div>
 				<span class="header-divider" aria-hidden="true"></span>
 				<div class="viewer-meta">
 					<span class="player-avatar">P{ strconv.Itoa(playerNumber(snapshot, snapshot.Viewer.ID)) }</span>
 					<span class="viewer-copy">
-						<span class="viewer-label-row">
-							<span class="meta-label">PLAYING AS</span>
-							<span class="viewer-username">{ "@" + snapshot.Viewer.Username }</span>
-						</span>
 						<span class="viewer-name">{ snapshot.Viewer.Player.Name }</span>
 					</span>
 				</div>
@@ -97,7 +93,6 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				<header class="module-header">
 					<div class="module-title-group">
 						<h2 id="map-heading">SECTOR MAP</h2>
-						<span class="module-subtitle">{ fmt.Sprintf("%d × %d / LOCAL SCAN", snapshot.World.Width, snapshot.World.Length) }</span>
 						if snapshot.Status == match.Active {
 							<span class="module-round" data-module-round>{ roundCompactLabel(snapshot) } · { lockedLivingCount(snapshot) } / { livingPlayerCount(snapshot) } LOCKED</span>
 						}
@@ -113,7 +108,6 @@ templ RoomState(snapshot match.Snapshot, message string) {
 					</div>
 					<section class="room-readout" aria-labelledby="current-room-heading">
 						<div class="readout-scroll">
-							<p class="readout-eyebrow">CURRENT ROOM / { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</p>
 							<h3 id="current-room-heading">Sector { coordinateLabel(snapshot.Viewer.Player.Position, snapshot.World.Length) }</h3>
 							<p class="room-description">{ roomDescription(snapshot) }</p>
 							if snapshot.Status == match.Finished {
@@ -139,7 +133,6 @@ templ RoomState(snapshot match.Snapshot, message string) {
 												<div class="result-row-head">
 													<span class="result-seat">P{ strconv.Itoa(playerNumber(snapshot, participant.ID)) }</span>
 													<span class="result-name">{ participant.Player.Name }</span>
-													<span class="result-username">{ "@" + participant.Username }</span>
 												</div>
 												<div class="result-role">
 													if roleLabel(participant.Player.Role) != "" {
@@ -175,7 +168,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 								<div class="action-banner-head">
 									<span class="action-banner-title">{ actionBannerTitle(snapshot) }</span>
 									if snapshot.Status == match.Active {
-										<span class="lock-count" data-round-status>{ roundStatusLabel(snapshot) } · { lockedStatusLabel(snapshot) }</span>
+										<span class="lock-count" data-round-status>{ lockedStatusLabel(snapshot) }</span>
 									}
 								</div>
 								<p>{ actionBannerCopy(snapshot) }</p>
@@ -219,7 +212,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 											}
 										</div>
 									} else {
-										<p class="attack-empty">No living crew or intruders in this room to attack.</p>
+										<p class="attack-empty">No intruders in this room to attack.</p>
 									}
 								</section>
 							}
@@ -330,7 +323,6 @@ templ RoomState(snapshot match.Snapshot, message string) {
 								<span class={ playerBadgeClass(participant, snapshot) } aria-hidden="true">P{ strconv.Itoa(playerNumber(snapshot, participant.ID)) }</span>
 								<span class="crew-identity">
 									<span class="crew-name">{ participant.Player.Name }</span>
-									<span class="crew-username">{ "@" + participant.Username }</span>
 									<span class="crew-metadata">{ coordinateLabel(participant.Player.Position, snapshot.World.Length) } · { strconv.Itoa(participant.Player.Health) } HP</span>
 								</span>
 								<span class="crew-status">
@@ -351,7 +343,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 				</section>
 				<section class="vitals-panel" aria-labelledby="vitals-heading">
 					<header class="vitals-heading">
-						<h2 id="vitals-heading">P{ strconv.Itoa(playerNumber(snapshot, snapshot.Viewer.ID)) } / VITALS</h2>
+						<h2 id="vitals-heading">VITALS</h2>
 						<span>{ playerVitalsStatus(snapshot.Viewer.Player) }</span>
 					</header>
 					<div class="vital-row">
@@ -451,8 +443,8 @@ templ RoomState(snapshot match.Snapshot, message string) {
 		<section class="dock-outer" aria-label="Nearby room objects">
 			<div class="dock-panel">
 				<div class="object-count">
-					<span>ROOM<br/>OBJECTS</span>
-					<strong>{ fmt.Sprintf("%02d", len(items)) }<small>/ 06</small></strong>
+					<span>ROOM <br/>OBJECTS</span>
+					<strong>{ fmt.Sprintf("%02d", len(items)) }</strong>
 				</div>
 				<div class="object-slots">
 					<div class="slots-heading"><span>QUICKBELT</span><span>ROOM ITEMS · NOT CARRIED</span></div>

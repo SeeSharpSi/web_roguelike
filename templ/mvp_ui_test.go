@@ -229,12 +229,10 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 		`data-use-item="charge"`,
 		`data-use-item="clapper"`,
 		`aria-label="Direction for Charge"`,
-		`name="target_kind" value="player"`,
-		`name="target_id" value="crew-id"`,
-		`Attack Bo`,
 		`name="target_kind" value="intruder"`,
 		`name="target_id" value="intruder-1"`,
 		`Attack Intruder`,
+		`<span class="lock-count" data-round-status>2 / 3 LOCKED IN</span>`,
 		`Game started.`,
 		`Round 1 begins.`,
 		`KEYCARD:`,
@@ -251,6 +249,19 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 	}
 	if strings.Contains(html, `data-use-item="keycard"`) {
 		t.Error("keycard rendered an active use form instead of a passive token")
+	}
+	for _, forbidden := range []string{
+		`data-target-kind="player"`,
+		`name="target_kind" value="player"`,
+		`name="target_id" value="crew-id"`,
+		`Attack Bo`,
+		`Round 1 / 20 ·`,
+		`P1 / VITALS`,
+		`<small>/ 06</small></strong>`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("active simultaneous room state still contains removed fragment %q", forbidden)
+		}
 	}
 	buttons := actionSubmitButtons(html)
 	enabledFound := false
@@ -271,6 +282,48 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 	blockedForm := regexp.MustCompile(`(?s)<form id="move-south"[^>]*>(.*?)</form>`).FindStringSubmatch(html)
 	if len(blockedForm) != 2 || !strings.Contains(blockedForm[1], "disabled") {
 		t.Error("blocked south move should stay disabled")
+	}
+}
+
+func TestAttackPanelEmptyWhenOnlyCrewShareRoom(t *testing.T) {
+	position := game.Pos{X: 0, Y: 0}
+	world := mvpRoomWorld()
+	viewer := match.ParticipantView{
+		ID:       "viewer-id",
+		Username: "Lead",
+		Seat:     1,
+		Player:   game.Player{Name: "Ada", Alive: true, Health: 90, Strength: 1, Position: position},
+	}
+	crew := match.ParticipantView{
+		ID:       "crew-id",
+		Username: "Scout",
+		Seat:     2,
+		Player:   game.Player{Name: "Bo", Alive: true, Health: 80, Strength: 1, Position: position},
+	}
+	snapshot := match.Snapshot{
+		Code:         "ABCDEF",
+		Status:       match.Active,
+		HostPlayerID: viewer.ID,
+		Players:      []match.ParticipantView{viewer, crew},
+		Viewer:       viewer,
+		World:        world,
+		Round:        1,
+		MaxRounds:    20,
+	}
+	html := renderMVPRoomState(t, snapshot)
+	if !strings.Contains(html, `No intruders in this room to attack.`) {
+		t.Error("attack panel empty state should explain there are no intruders to attack")
+	}
+	for _, forbidden := range []string{
+		`attack-form`,
+		`data-target-kind="player"`,
+		`name="target_kind" value="player"`,
+		`Attack Bo`,
+		`No living crew or intruders`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("crew-only room rendered player-target attack UI %q", forbidden)
+		}
 	}
 }
 
@@ -402,8 +455,6 @@ func TestFinishedRoomRevealsRolesObjectivesAndResults(t *testing.T) {
 		`OBJECTIVE COMPLETE`,
 		`OBJECTIVE INCOMPLETE`,
 		`INACTIVE`,
-		`@Lead &lt;Script&gt;`,
-		`@Scout &amp; Co`,
 		`P1`,
 		`P2`,
 		`P3`,
@@ -419,6 +470,17 @@ func TestFinishedRoomRevealsRolesObjectivesAndResults(t *testing.T) {
 	} {
 		if !strings.Contains(html, fragment) {
 			t.Errorf("finished result room state missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{
+		`@Lead &lt;Script&gt;`,
+		`@Scout &amp; Co`,
+		`result-username`,
+		`viewer-username`,
+		`crew-username`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("finished room state still rendered username markup %q", forbidden)
 		}
 	}
 	assertAllActionButtonsDisabled(t, html)

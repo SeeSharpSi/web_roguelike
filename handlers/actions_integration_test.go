@@ -326,7 +326,7 @@ func TestActionPickupDropAndUseItemForms(t *testing.T) {
 	}
 }
 
-func TestActionAttackFormReachesSimultaneousResolution(t *testing.T) {
+func TestActionAttackPlayerTargetRejected(t *testing.T) {
 	app := newRoomTestApp()
 	host := app.client()
 	code, _ := createRoom(t, host, "Host")
@@ -348,34 +348,26 @@ func TestActionAttackFormReachesSimultaneousResolution(t *testing.T) {
 	if hostBefore.Viewer.Player.Position != memberBefore.Viewer.Player.Position {
 		t.Fatalf("players did not start in same room: host=%+v member=%+v", hostBefore.Viewer.Player.Position, memberBefore.Viewer.Player.Position)
 	}
-	memberHealthBefore := memberBefore.Viewer.Player.Health
-	damage := game.PlayerAttackDamage(hostBefore.Viewer.Player.Strength)
 
 	attack := host.post("/rooms/"+code+"/actions", url.Values{
 		"action":      {"  ATTACK  "},
 		"target_kind": {"  PLAYER  "},
 		"target_id":   {"  " + memberID + "  "},
 	})
-	assertStatus(t, attack, http.StatusSeeOther)
+	assertStatus(t, attack, http.StatusUnprocessableEntity)
 	assertNoStore(t, attack)
-	afterLock := mustSnapshot(t, app, code, member.sessionID(t))
-	if !afterLock.Players[0].Locked || afterLock.Players[1].Locked || afterLock.Viewer.Locked {
-		t.Fatalf("attack lock flags = players %+v viewer %+v, want only host locked", afterLock.Players, afterLock.Viewer)
+	if !strings.Contains(attack.Body.String(), match.ErrInvalidAction.Error()) {
+		t.Fatalf("player attack response missing invalid action error: %s", attack.Body.String())
 	}
-	if afterLock.Viewer.Player.Health != memberHealthBefore {
-		t.Fatalf("attack applied before member locked: health %d -> %d", memberHealthBefore, afterLock.Viewer.Player.Health)
+	after := mustSnapshot(t, app, code, member.sessionID(t))
+	if after.Revision != memberBefore.Revision {
+		t.Fatalf("player attack changed revision from %d to %d", memberBefore.Revision, after.Revision)
 	}
-
-	wait := member.post("/rooms/"+code+"/actions", url.Values{"action": {"wait"}})
-	assertStatus(t, wait, http.StatusSeeOther)
-	assertNoStore(t, wait)
-	afterResolution := mustSnapshot(t, app, code, member.sessionID(t))
-	wantHealth := memberHealthBefore - damage
-	if afterResolution.Viewer.Player.Health != wantHealth {
-		t.Fatalf("member health after simultaneous attack = %d, want %d (damage %d)", afterResolution.Viewer.Player.Health, wantHealth, damage)
+	if after.Round != 1 || after.Viewer.Locked || after.Players[0].Locked {
+		t.Fatalf("player attack mutated lock state: round=%d players=%+v viewer=%+v", after.Round, after.Players, after.Viewer)
 	}
-	if afterResolution.Round != 2 || afterResolution.Viewer.Locked {
-		t.Fatalf("resolution round=%d locked=%v, want round 2 unlocked", afterResolution.Round, afterResolution.Viewer.Locked)
+	if after.Viewer.Player.Health != memberBefore.Viewer.Player.Health {
+		t.Fatalf("player attack changed member health %d -> %d", memberBefore.Viewer.Player.Health, after.Viewer.Player.Health)
 	}
 }
 

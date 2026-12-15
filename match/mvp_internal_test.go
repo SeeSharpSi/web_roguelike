@@ -507,6 +507,7 @@ func TestSubmitActionValidationErrors(t *testing.T) {
 			parts[1].player.Alive = false
 		}, action: Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p2"}, want: ErrInvalidAction},
 		{name: "attack distant player", action: Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p3"}, want: ErrInvalidAction},
+		{name: "attack same-room player", action: Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p2"}, want: ErrInvalidAction},
 		{name: "attack missing intruder", action: Action{Kind: ActionAttack, TargetKind: TargetIntruder, TargetID: "intruder-1"}, want: ErrInvalidAction},
 		{name: "attack dead intruder", setup: func(room *match, _ []*participant) {
 			intruder := game.NewIntruder("intruder-1", game.Pos{X: 0, Y: 0})
@@ -778,53 +779,90 @@ func TestUseItemEffects(t *testing.T) {
 	})
 }
 
-func TestCrewAttacksAreSimultaneousAndHitMovedTargets(t *testing.T) {
-	t.Run("mutual lethal attacks kill both", func(t *testing.T) {
+func TestCrewCannotDirectlyAttackPlayers(t *testing.T) {
+	world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
+	registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
+	for _, member := range participants {
+		member.player.Position = game.Pos{X: 0, Y: 0}
+		member.player.Health = 30
+		member.player.Strength = 2
+	}
+	beforeRevision := room.revision
+	for i, target := range []string{"p2", "p1"} {
+		_, err := registry.SubmitAction("TEST01", sessions[i], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: target})
+		if !errors.Is(err, ErrInvalidAction) {
+			t.Fatalf("attack on same-room %s error = %v, want ErrInvalidAction", target, err)
+		}
+	}
+	if room.revision != beforeRevision {
+		t.Fatalf("invalid player attack changed revision from %d to %d", beforeRevision, room.revision)
+	}
+	for _, member := range participants {
+		if member.locked != nil {
+			t.Fatalf("invalid player attack locked actor: %+v", member.locked)
+		}
+		if !member.player.Alive || member.player.Health != 30 {
+			t.Fatalf("invalid player attack changed health: %+v", member.player)
+		}
+	}
+}
+
+func TestCrewAttacksTargetIntrudersOnly(t *testing.T) {
+	t.Run("simultaneous crew attacks kill intruder and credit both", func(t *testing.T) {
 		world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
 		registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
 		for _, member := range participants {
 			member.player.Position = game.Pos{X: 0, Y: 0}
-			member.player.Health = 30
+			member.player.Health = 100
 			member.player.Strength = 2
 		}
-		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p2"})
-		after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p1"})
-		for _, member := range participants {
-			if member.player.Alive || member.player.Health != 0 {
-				t.Fatalf("mutual attack left player alive: %+v", member.player)
-			}
-		}
-		if after.Status != Finished || after.EndReason != "The crew was eliminated." {
-			t.Fatalf("mutual death finish status=%v reason=%q", after.Status, after.EndReason)
-		}
+		room.intruders = []game.Enemy{game.NewIntruder("intruder-1", game.Pos{X: 0, Y: 0})}
+		room.intruders[0].Strength = 0
+		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetIntruder, TargetID: "intruder-1"})
+		after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionAttack, TargetKind: TargetIntruder, TargetID: "intruder-1"})
 		if len(room.intruders) != 0 {
-			t.Fatalf("unexpected intruders: %+v", room.intruders)
+			t.Fatalf("dead intruder remained active: %+v", room.intruders)
 		}
-		deaths := 0
-		for _, entry := range after.Log {
-			if entry == "Seat 1 died." || entry == "Seat 2 died." {
-				deaths++
+		for _, member := range participants {
+			if !member.player.Alive || member.player.Health != 100 {
+				t.Fatalf("crew attack harmed player: %+v", member.player)
+			}
+			if member.player.IntrudersKilled != 1 {
+				t.Fatalf("Seat %d IntrudersKilled = %d, want 1", member.Seat, member.player.IntrudersKilled)
 			}
 		}
-		if deaths != 2 {
-			t.Fatalf("mutual death log entries = %d, log=%v", deaths, after.Log)
+		if after.Status != Active || after.Round != 2 {
+			t.Fatalf("after intruder kill status=%v round=%d, want Active round 2", after.Status, after.Round)
+		}
+		if len(after.Intruders) != 0 {
+			t.Fatalf("snapshot still has intruders: %+v", after.Intruders)
+		}
+		foundLog := false
+		for _, entry := range after.Log {
+			if entry == "An intruder died." {
+				foundLog = true
+			}
+		}
+		if !foundLog {
+			t.Fatalf("intruder death log missing: %v", after.Log)
 		}
 	})
 
-	t.Run("attack hits target that moves away", func(t *testing.T) {
+	t.Run("crew attack adds noise and leaves other players unharmed", func(t *testing.T) {
 		world := mvpGridWorld(3, 1, game.Pos{X: 0, Y: 0})
 		registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
 		participants[0].player.Position = game.Pos{X: 0, Y: 0}
 		participants[0].player.Strength = 2
-		participants[1].player.Position = game.Pos{X: 0, Y: 0}
-		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p2"})
+		participants[1].player.Position = game.Pos{X: 1, Y: 0}
+		room.intruders = []game.Enemy{game.NewIntruder("intruder-1", game.Pos{X: 0, Y: 0})}
+		room.intruders[0].Strength = 0
+		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetIntruder, TargetID: "intruder-1"})
 		after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionMove, Direction: "east"})
-		if participants[0].player.Position != (game.Pos{X: 0, Y: 0}) || participants[1].player.Position != (game.Pos{X: 1, Y: 0}) {
-			t.Fatalf("positions after attack/move: p1=%+v p2=%+v", participants[0].player.Position, participants[1].player.Position)
+		if participants[1].player.Position != (game.Pos{X: 2, Y: 0}) {
+			t.Fatalf("moving player position = %+v, want {2,0}", participants[1].player.Position)
 		}
-		wantHealth := 100 - game.PlayerAttackDamage(2)
-		if participants[1].player.Health != wantHealth {
-			t.Fatalf("moved target health = %d, want %d", participants[1].player.Health, wantHealth)
+		if participants[1].player.Health != 100 {
+			t.Fatalf("bystander health = %d, want 100", participants[1].player.Health)
 		}
 		if after.Status != Active || after.Round != 2 {
 			t.Fatalf("after attack/move status=%v round=%d", after.Status, after.Round)
@@ -1144,20 +1182,31 @@ func TestKillPlayerDoesNotWinWhenTargetLeaves(t *testing.T) {
 	}
 }
 
-func TestKillPlayerWinsWhenTargetDiesInCombat(t *testing.T) {
-	world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
-	registry, _, participants, sessions := mvpActiveFixture(t, 2, world)
+func TestKillPlayerWinsWhenIntruderKillsTarget(t *testing.T) {
+	world := mvpGridWorld(2, 1, game.Pos{X: 1, Y: 0})
+	registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
 	participants[0].player.Role = game.Role{Kind: game.RoleKillPlayer, TargetSeat: 2}
-	participants[0].player.Strength = 3
+	participants[0].player.Position = game.Pos{X: 1, Y: 0}
 	participants[1].player.Role = game.Role{Kind: game.RoleSurvive}
-	participants[1].player.Health = 30
-	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p2"})
+	participants[1].player.Position = game.Pos{X: 0, Y: 0}
+	participants[1].player.Health = 10
+	room.intruders = []game.Enemy{game.NewIntruder("intruder-1", game.Pos{X: 0, Y: 0})}
+	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionWait})
 	after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionWait})
 	if participants[1].player.Alive {
-		t.Fatal("target survived lethal combat attack")
+		t.Fatal("target survived lethal intruder attack")
 	}
 	if after.Status != Active {
-		t.Fatalf("status after combat = %v, want Active", after.Status)
+		t.Fatalf("status after intruder attack = %v, want Active", after.Status)
+	}
+	foundLog := false
+	for _, entry := range after.Log {
+		if entry == "Seat 2 died." {
+			foundLog = true
+		}
+	}
+	if !foundLog {
+		t.Fatalf("target death log missing: %v", after.Log)
 	}
 	finished, err := registry.Finish("TEST01", sessions[0])
 	if err != nil {
@@ -1172,32 +1221,42 @@ func TestKillPlayerWinsWhenTargetDiesInCombat(t *testing.T) {
 	}
 }
 
-func TestLockedAttackLogsFailureWhenTargetLeaves(t *testing.T) {
+func TestLockedIntruderAttackResolvesWhenAnotherPlayerLeaves(t *testing.T) {
 	world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
-	registry, _, participants, sessions := mvpActiveFixture(t, 3, world)
+	registry, room, participants, sessions := mvpActiveFixture(t, 3, world)
 	for _, member := range participants {
 		member.player.Position = game.Pos{X: 0, Y: 0}
 		member.player.Health = 100
 	}
-	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetPlayer, TargetID: "p3"})
+	participants[0].player.Strength = 3
+	room.intruders = []game.Enemy{game.NewIntruder("intruder-1", game.Pos{X: 0, Y: 0})}
+	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionAttack, TargetKind: TargetIntruder, TargetID: "intruder-1"})
 	if err := registry.Leave("TEST01", sessions[2]); err != nil {
 		t.Fatal(err)
 	}
 	after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionWait})
 	if after.Status != Active || after.Round != 2 {
-		t.Fatalf("after failed attack resolution status=%v round=%d, want Active round 2", after.Status, after.Round)
+		t.Fatalf("after locked attack resolution status=%v round=%d, want Active round 2", after.Status, after.Round)
 	}
-	if participants[1].player.Health != 100 {
-		t.Fatalf("departed target's attack damaged bystander: health=%d", participants[1].player.Health)
+	if len(room.intruders) != 0 {
+		t.Fatalf("intruder survived locked attack: %+v", room.intruders)
+	}
+	if participants[0].player.IntrudersKilled != 1 {
+		t.Fatalf("IntrudersKilled = %d, want 1", participants[0].player.IntrudersKilled)
+	}
+	for _, member := range participants[:2] {
+		if !member.player.Alive || member.player.Health != 100 {
+			t.Fatalf("crew harmed by intruder kill: %+v", member.player)
+		}
 	}
 	foundLog := false
 	for _, entry := range after.Log {
-		if entry == "Seat 1's attack failed (target left)." {
+		if entry == "An intruder died." {
 			foundLog = true
 		}
 	}
 	if !foundLog {
-		t.Fatalf("missing failed attack log: %v", after.Log)
+		t.Fatalf("missing intruder death log: %v", after.Log)
 	}
 }
 

@@ -592,6 +592,21 @@ async (page) => {
         door: legendColor(".legend-door"),
         hidden: legendColor(".legend-hidden"),
         destructible: legendColor(".legend-damaged"),
+        entries: state.querySelectorAll(".map-legend li").length,
+        hasAllClasses: [
+          ".legend-player",
+          ".legend-viewer",
+          ".legend-crew",
+          ".legend-normal",
+          ".legend-door",
+          ".legend-hidden",
+          ".legend-damaged",
+          ".legend-intruder",
+          ".legend-noise",
+        ].every((selector) => Boolean(state.querySelector(selector))),
+        gridColumns: state.querySelector(".map-legend ul")
+          ? getComputedStyle(state.querySelector(".map-legend ul")).gridTemplateColumns.split(" ").filter(Boolean).length
+          : 0,
       };
       const floor = state.querySelector(".room-cell.uncharted-room, .empty-cell");
       const floorColor = floor ? getComputedStyle(floor).backgroundColor : "";
@@ -627,9 +642,9 @@ async (page) => {
         const gridRect = grid?.getBoundingClientRect();
         return {
           containsGrid: Boolean(viewport && grid && viewport.contains(grid)),
-          viewport: viewportRect && { left: viewportRect.left, right: viewportRect.right },
-          sectorChart: chartRect && { left: chartRect.left, right: chartRect.right },
-          grid: gridRect && { left: gridRect.left, right: gridRect.right },
+          viewport: viewportRect && { left: viewportRect.left, right: viewportRect.right, width: viewportRect.width },
+          sectorChart: chartRect && { left: chartRect.left, right: chartRect.right, width: chartRect.width },
+          grid: gridRect && { left: gridRect.left, right: gridRect.right, width: gridRect.width },
           overflowX: viewport ? getComputedStyle(viewport).overflowX : "visible",
           scrollWidth: viewport?.scrollWidth || 0,
           clientWidth: viewport?.clientWidth || 0,
@@ -681,11 +696,90 @@ async (page) => {
         `map grid outside chart viewport has no internal horizontal scroll: ${JSON.stringify(horizontal.chart)}`,
       );
     }
+    if (width <= 480) {
+      assert(
+        horizontal.chart.grid.left >= horizontal.chart.viewport.left - 1 &&
+          horizontal.chart.grid.right <= horizontal.chart.viewport.right + 1 &&
+          horizontal.chart.sectorChart.left >= horizontal.chart.viewport.left - 1 &&
+          horizontal.chart.sectorChart.right <= horizontal.chart.viewport.right + 1 &&
+          horizontal.chart.sectorScrollWidth <= horizontal.chart.sectorClientWidth + 1 &&
+          horizontal.chart.grid.width <= horizontal.chart.viewport.width + 1,
+        `${width}px responsive chart fit`,
+        `map chart is clipped at narrow width: ${JSON.stringify(horizontal.chart)}`,
+      );
+    }
+
+    const legendColumns = await page.locator("#room-state .map-legend ul").evaluate((list) =>
+      getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length,
+    );
+    const expectedLegendColumns = width <= 900 ? 2 : 4;
+    assert(
+      legendColumns === expectedLegendColumns,
+      `${width}px responsive chart key`,
+      `expected ${expectedLegendColumns} chart key columns, got ${legendColumns}`,
+    );
+    const mobileChrome = await page.locator("#room-state").evaluate((state) => ({
+      brandRoomCode: state.querySelector(".brand-room-code")?.textContent?.trim() || "",
+      hasPlayingAs: Boolean(state.querySelector(".viewer-label-row")) || state.textContent.includes("PLAYING AS"),
+      hasViewerUsername: Boolean(state.querySelector(".viewer-username")),
+      hasCrewUsername: Boolean(state.querySelector(".crew-username")),
+      hasModuleSubtitle: Boolean(state.querySelector(".module-subtitle")),
+      hasReadoutEyebrow: Boolean(state.querySelector(".readout-eyebrow")),
+      hasCurrentRoomLabel: state.textContent.includes("CURRENT ROOM /"),
+      hasRoomCodeMeta: state.textContent.includes("ROOM CODE ·"),
+      hasInviteAddress: Boolean(state.querySelector(".invite-address")),
+      vitalsHeading: state.querySelector("#vitals-heading")?.textContent?.trim() || "",
+      roomObjectLabel: (state.querySelector(".object-count > span")?.textContent || "").replace(/\s+/g, " ").trim(),
+      roomObjectCount: state.querySelector(".object-count strong")?.textContent?.trim() || "",
+      hasRoomObjectSuffix: Boolean(state.querySelector(".object-count small")),
+      hasPlayerAttackTarget: Boolean(
+        state.querySelector('form[data-target-kind="player"], input[name="target_kind"][value="player"]'),
+      ) || Array.from(state.querySelectorAll(".attack-button"), (button) =>
+        button.textContent.trim(),
+      ).some((label) => label !== "Attack Intruder"),
+      actionPanelHasRound: Boolean(
+        (state.querySelector(".action-status-panel")?.textContent || "").includes("Round "),
+      ),
+      roomDescription: state.querySelector(".room-description")?.textContent?.trim() || "",
+      headerWidth: state.querySelector(".mission-header")?.scrollWidth || 0,
+      viewportWidth: window.innerWidth,
+    }));
+    assert(
+      mobileChrome.brandRoomCode === await page.locator("#room-state").getAttribute("data-room-code") &&
+        !mobileChrome.hasPlayingAs &&
+        !mobileChrome.hasViewerUsername &&
+        !mobileChrome.hasCrewUsername &&
+        !mobileChrome.hasModuleSubtitle &&
+        !mobileChrome.hasReadoutEyebrow &&
+        !mobileChrome.hasCurrentRoomLabel &&
+        !mobileChrome.hasRoomCodeMeta &&
+        !mobileChrome.hasInviteAddress &&
+        mobileChrome.vitalsHeading === "VITALS" &&
+        mobileChrome.roomObjectLabel === "ROOM OBJECTS" &&
+        /^\d{2}$/.test(mobileChrome.roomObjectCount) &&
+        !mobileChrome.hasRoomObjectSuffix &&
+        !mobileChrome.hasPlayerAttackTarget &&
+        !mobileChrome.actionPanelHasRound,
+      `${width}px responsive chrome`,
+      `removed/changed room chrome regressed: ${JSON.stringify(mobileChrome)}`,
+    );
+    assert(
+      mobileChrome.headerWidth <= mobileChrome.viewportWidth + 1,
+      `${width}px responsive header`,
+      `header content overflows viewport: ${JSON.stringify(mobileChrome)}`,
+    );
+    if (await page.locator("#room-state").getAttribute("data-status") === "active") {
+      assert(
+        /^N: .+\. S: .+\. E: .+\. W: .+\.$/.test(mobileChrome.roomDescription),
+        `${width}px abbreviated room readout`,
+        `room wall readout is not N/S/E/W abbreviated: ${JSON.stringify(mobileChrome.roomDescription)}`,
+      );
+    }
 
     const panels = {};
     for (const [name, selector, topSelector, bottomSelector] of [
       ["roster", ".crew-panel", ".sidebar-panel-header h2", ".player-row:last-child"],
-      ["readout", ".room-readout", ".readout-eyebrow", ".direction-pad button"],
+      ["readout", ".room-readout", "#current-room-heading", ".direction-pad button"],
       ["bottomDock", ".dock-panel", ".object-count", ".item-detail [data-inspect-trigger]"],
     ]) {
       const target = page.locator(selector);
@@ -891,6 +985,16 @@ async (page) => {
     for (const [label, actual, expected] of legendExpectations) {
       assert(actual === expected, "Wall legend palette", `${label} legend color = ${JSON.stringify(actual)}, expected ${expected}`);
     }
+    assert(
+      palette.legend.entries === 8 && palette.legend.hasAllClasses,
+      "Chart key entries",
+      `expected 8 chart key entries with all legend classes: ${JSON.stringify(palette.legend)}`,
+    );
+    assert(
+      palette.legend.gridColumns === 4,
+      "Chart key desktop grid",
+      `expected 4 chart key columns at desktop, got ${palette.legend.gridColumns}`,
+    );
     for (const coverage of [
       { key: "doorInVisibleWalls", type: "door", color: "rgb(74, 166, 200)", label: "door" },
       { key: "hiddenDoorInVisibleWalls", type: "hidden_door", color: "rgb(142, 124, 216)", label: "hidden door" },
@@ -1205,6 +1309,7 @@ async (page) => {
         coordinate: state.dataset.currentRoom,
         heading: state.querySelector("#current-room-heading")?.textContent?.trim() || "",
         eyebrow: state.querySelector(".readout-eyebrow")?.textContent?.trim() || "",
+        roomDescription: state.querySelector(".room-description")?.textContent?.trim() || "",
         slots: Array.from(state.querySelectorAll("button[data-quick-slot]"), (slot) => ({
           name: slot.dataset.itemName,
           description: slot.dataset.itemDescription,
@@ -1221,9 +1326,10 @@ async (page) => {
       assert(
         readout.coordinate !== roomCoordinateBefore &&
           readout.heading === `Sector ${readout.coordinate}` &&
-          readout.eyebrow.includes(readout.coordinate),
+          readout.eyebrow === "" &&
+          /^N: .+\. S: .+\. E: .+\. W: .+\.$/.test(readout.roomDescription),
         "Room coordinate readout",
-        `header/readout did not follow new room: ${JSON.stringify(readout)}`,
+        `header/readout did not follow new room or removed eyebrow remained: ${JSON.stringify(readout)}`,
       );
       assert(
         readout.detailName === (readout.slots[0]?.name || "No room objects") &&
@@ -1251,6 +1357,8 @@ async (page) => {
     }
 
     const responsive = [];
+    responsive.push(await checkResponsiveViewport(320, 568));
+    responsive.push(await checkResponsiveViewport(390, 844));
     responsive.push(await checkResponsiveViewport(375, 812));
     responsive.push(await checkResponsiveViewport(1024, 768));
     responsive.push(await checkResponsiveViewport(1280, 900));

@@ -84,10 +84,10 @@ func currentRoomWalls(snapshot match.Snapshot) []hudWall {
 		return []hudWall{{Direction: "Current room", Label: "Room data unavailable", Class: "unknown"}}
 	}
 	return []hudWall{
-		{Direction: "North", Label: wallDescription(room.NWall), Class: wallClass(room.NWall.Type)},
-		{Direction: "East", Label: wallDescription(room.EWall), Class: wallClass(room.EWall.Type)},
-		{Direction: "South", Label: wallDescription(room.SWall), Class: wallClass(room.SWall.Type)},
-		{Direction: "West", Label: wallDescription(room.WWall), Class: wallClass(room.WWall.Type)},
+		{Direction: "N", Label: wallDescription(room.NWall), Class: wallClass(room.NWall.Type)},
+		{Direction: "S", Label: wallDescription(room.SWall), Class: wallClass(room.SWall.Type)},
+		{Direction: "E", Label: wallDescription(room.EWall), Class: wallClass(room.EWall.Type)},
+		{Direction: "W", Label: wallDescription(room.WWall), Class: wallClass(room.WWall.Type)},
 	}
 }
 
@@ -457,17 +457,6 @@ func attackTargets(snapshot match.Snapshot) []hudAttackTarget {
 	}
 	position := snapshot.Viewer.Player.Position
 	targets := make([]hudAttackTarget, 0)
-	for _, participant := range snapshot.Players {
-		if participant.ID == snapshot.Viewer.ID || !participant.Player.Alive || participant.Player.Position != position {
-			continue
-		}
-		targets = append(targets, hudAttackTarget{
-			Kind:   string(match.TargetPlayer),
-			ID:     participant.ID,
-			Label:  participant.Player.Name,
-			Detail: fmt.Sprintf("P%d · @%s · %d HP", playerNumber(snapshot, participant.ID), participant.Username, participant.Player.Health),
-		})
-	}
 	for _, intruder := range snapshot.Intruders {
 		if !intruder.Alive || intruder.Position != position {
 			continue

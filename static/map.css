@@ -317,3 +317,9 @@
     padding-right: 0;
   }
 }
+
+@media (max-width: 480px) {
+  .sector-chart {
+    --map-cell-size: clamp(18px, calc((100vw - 76px) / 13), 24px);
+  }
+}

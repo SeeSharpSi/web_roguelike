@@ -24,6 +24,9 @@ const (
 type TargetKind string
 
 const (
+	// TargetPlayer is reserved and rejected for direct attacks. Players cannot
+	// directly target other players; future area-of-effect items are the only
+	// permitted exception and must not be target-specific.
 	TargetPlayer   TargetKind = "player"
 	TargetIntruder TargetKind = "intruder"
 )
@@ -344,30 +347,19 @@ func (room *match) validateActionLocked(actor *participant, action Action) error
 			return ErrInvalidAction
 		}
 	case ActionAttack:
-		if action.TargetID == "" {
+		if action.TargetID == "" || action.TargetKind != TargetIntruder {
 			return ErrInvalidAction
 		}
-		switch action.TargetKind {
-		case TargetPlayer:
-			target := room.players[action.TargetID]
-			if target == nil || target.id == actor.id || !target.player.Alive || target.player.Position != position {
-				return ErrInvalidAction
-			}
-			return nil
-		case TargetIntruder:
-			for i := range room.intruders {
-				intruder := &room.intruders[i]
-				if intruder.ID == action.TargetID {
-					if !intruder.Alive || intruder.Position != position {
-						return ErrInvalidAction
-					}
-					return nil
+		for i := range room.intruders {
+			intruder := &room.intruders[i]
+			if intruder.ID == action.TargetID {
+				if !intruder.Alive || intruder.Position != position {
+					return ErrInvalidAction
 				}
+				return nil
 			}
-			return ErrInvalidAction
-		default:
-			return ErrInvalidAction
 		}
+		return ErrInvalidAction
 	default:
 		return ErrInvalidAction
 	}
@@ -581,7 +573,6 @@ func (room *match) resolveRoundLocked() {
 		}
 	}
 
-	playerDamage := make(map[*participant]int)
 	intruderDamage := make(map[string]int)
 	intruderAttackers := make(map[string][]*participant)
 	for _, actor := range living {
@@ -591,33 +582,15 @@ func (room *match) resolveRoundLocked() {
 		action := *actor.locked
 		damage := game.PlayerAttackDamage(actor.player.Strength)
 		room.addNoiseLocked(actor.player.Position, game.AttackNoise)
-		switch action.TargetKind {
-		case TargetPlayer:
-			if target := room.players[action.TargetID]; target != nil {
-				playerDamage[target] += damage
-			} else {
-				room.appendLogLocked(fmt.Sprintf("Seat %d's attack failed (target left).", actor.Seat))
-			}
-		case TargetIntruder:
-			for i := range room.intruders {
-				if room.intruders[i].ID == action.TargetID && room.intruders[i].Alive {
-					intruderDamage[action.TargetID] += damage
-					intruderAttackers[action.TargetID] = append(intruderAttackers[action.TargetID], actor)
-					break
-				}
-			}
-		}
-	}
-	for _, target := range room.orderedParticipantsLocked() {
-		damage := playerDamage[target]
-		if damage <= 0 {
+		if action.TargetKind != TargetIntruder {
 			continue
 		}
-		target.player.Health -= damage
-		if target.player.Health <= 0 {
-			target.player.Health = 0
-			target.player.Alive = false
-			room.appendLogLocked(fmt.Sprintf("Seat %d died.", target.Seat))
+		for i := range room.intruders {
+			if room.intruders[i].ID == action.TargetID && room.intruders[i].Alive {
+				intruderDamage[action.TargetID] += damage
+				intruderAttackers[action.TargetID] = append(intruderAttackers[action.TargetID], actor)
+				break
+			}
 		}
 	}
 	survivors := make([]game.Enemy, 0, len(room.intruders))

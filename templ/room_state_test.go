@@ -97,7 +97,7 @@ func TestMapPlayersPropagatesAliveState(t *testing.T) {
 	}
 }
 
-func TestRoomStateRendersInactiveStatusAndUsernames(t *testing.T) {
+func TestRoomStateRendersInactiveStatusWithoutUsernames(t *testing.T) {
 	position := game.Pos{X: 0, Y: 0}
 	world := testSingleRoomMap()
 	viewer := match.ParticipantView{
@@ -141,18 +141,34 @@ func TestRoomStateRendersInactiveStatusAndUsernames(t *testing.T) {
 
 	for _, fragment := range []string{
 		`<span class="viewer-name">Ada</span>`,
-		`<span class="viewer-username">@Mira &lt;Lead&gt;</span>`,
+		`<span class="brand-room-code">ABCDEF</span>`,
 		`<span class="crew-name">Ada</span>`,
 		`<span class="crew-name">Bo</span>`,
-		`@Scout &amp; Co`,
+		`<h2 id="vitals-heading">VITALS</h2>`,
+		`N: Standard wall. S: Standard wall. E: Standard wall. W: Standard wall.`,
 		`<span class="legend-wall legend-hidden" aria-hidden="true"></span><span>Hidden door</span>`,
 	} {
 		if !strings.Contains(html, fragment) {
 			t.Errorf("room state missing fragment %q", fragment)
 		}
 	}
-	if strings.Contains(html, "<Lead>") {
-		t.Error("viewer username was not HTML-escaped")
+	for _, forbidden := range []string{
+		`viewer-username`,
+		`crew-username`,
+		`PLAYING AS`,
+		`ROOM CODE ·`,
+		`invite-address`,
+		`module-subtitle`,
+		`readout-eyebrow`,
+		`CURRENT ROOM /`,
+		`P1 / VITALS`,
+		`@Mira`,
+		`@Scout`,
+		`<Lead>`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("room state still contains removed fragment %q", forbidden)
+		}
 	}
 
 	viewerRow := participantRow(t, html, viewer.ID)
@@ -160,7 +176,6 @@ func TestRoomStateRendersInactiveStatusAndUsernames(t *testing.T) {
 		`<span class="host-badge">Host</span>`,
 		`<span class="you-badge">You</span>`,
 		`<span class="crew-life-status">INACTIVE</span>`,
-		`<span class="crew-username">@Mira &lt;Lead&gt;</span>`,
 	} {
 		if !strings.Contains(viewerRow, fragment) {
 			t.Errorf("viewer/host row missing fragment %q: %s", fragment, viewerRow)
@@ -169,7 +184,6 @@ func TestRoomStateRendersInactiveStatusAndUsernames(t *testing.T) {
 	crewRow := participantRow(t, html, crew.ID)
 	for _, fragment := range []string{
 		`<span class="crew-life-status">ALIVE</span>`,
-		`<span class="crew-username">@Scout &amp; Co</span>`,
 	} {
 		if !strings.Contains(crewRow, fragment) {
 			t.Errorf("crew row missing fragment %q: %s", fragment, crewRow)
@@ -177,6 +191,72 @@ func TestRoomStateRendersInactiveStatusAndUsernames(t *testing.T) {
 	}
 	if strings.Contains(crewRow, "host-badge") || strings.Contains(crewRow, "you-badge") {
 		t.Errorf("non-host crew row has host/viewer badge: %s", crewRow)
+	}
+}
+
+func TestRoomDescriptionAbbreviatesWallsInCompassOrder(t *testing.T) {
+	position := game.Pos{X: 0, Y: 0}
+	room := &game.Room{
+		NWall: game.Wall{Type: game.WallDoor},
+		SWall: game.Wall{Type: game.WallDestructible, Health: 2},
+		EWall: game.Wall{Type: game.WallEmpty},
+		WWall: game.Wall{Type: game.WallHiddenDoor},
+	}
+	snapshot := match.Snapshot{
+		Viewer: match.ParticipantView{Player: game.Player{Position: position}},
+		World: game.Map{
+			Width:    1,
+			Length:   1,
+			Rooms:    map[game.Pos]*game.Room{position: room},
+			Explored: map[game.Pos]*game.Room{position: room},
+		},
+	}
+
+	walls := currentRoomWalls(snapshot)
+	gotDirections := make([]string, 0, len(walls))
+	for _, wall := range walls {
+		gotDirections = append(gotDirections, wall.Direction)
+	}
+	if strings.Join(gotDirections, ",") != "N,S,E,W" {
+		t.Fatalf("wall directions = %v, want N,S,E,W", gotDirections)
+	}
+	const want = "N: Door. S: Destructible wall · 2 integrity. E: Open passage. W: Hidden door."
+	if got := roomDescription(snapshot); got != want {
+		t.Fatalf("roomDescription = %q, want %q", got, want)
+	}
+}
+
+func TestAttackTargetsOnlyIncludeLivingIntrudersInViewerRoom(t *testing.T) {
+	position := game.Pos{X: 0, Y: 0}
+	distant := game.Pos{X: 1, Y: 0}
+	snapshot := match.Snapshot{
+		Status: match.Active,
+		Viewer: match.ParticipantView{
+			ID:     "viewer-id",
+			Player: game.Player{Name: "Ada", Alive: true, Position: position},
+		},
+		Players: []match.ParticipantView{
+			{ID: "viewer-id", Username: "Lead", Player: game.Player{Name: "Ada", Alive: true, Position: position}},
+			{ID: "crew-id", Username: "Scout", Player: game.Player{Name: "Bo", Alive: true, Position: position}},
+		},
+		Intruders: []game.Enemy{
+			{ID: "intruder-here", Alive: true, Health: 40, Type: game.EnemyAlien, Position: position},
+			{ID: "intruder-dead", Alive: false, Health: 0, Type: game.EnemyAlien, Position: position},
+			{ID: "intruder-far", Alive: true, Health: 50, Type: game.EnemyHuman, Position: distant},
+		},
+	}
+
+	targets := attackTargets(snapshot)
+	if len(targets) != 1 {
+		t.Fatalf("attackTargets returned %d targets, want 1: %+v", len(targets), targets)
+	}
+	if targets[0].Kind != string(match.TargetIntruder) || targets[0].ID != "intruder-here" {
+		t.Fatalf("attack target = %+v, want intruder-here", targets[0])
+	}
+	for _, target := range targets {
+		if target.Kind != string(match.TargetIntruder) {
+			t.Fatalf("attackTargets exposed non-intruder target %+v", target)
+		}
 	}
 }
 
