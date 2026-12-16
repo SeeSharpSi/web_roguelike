@@ -607,3 +607,52 @@ func TestEnsureKeycardRollsUses(t *testing.T) {
 	}
 	t.Fatal("ensureKeycardLocked did not place a keycard")
 }
+
+func TestViewerLastActionOutcomeReportsContestedPickupAndWait(t *testing.T) {
+	world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
+	registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
+	start := game.Pos{X: 0, Y: 0}
+	room.world.Rooms[start].Items = []game.Item{{Type: game.ItemAmmo38, Count: 6}}
+
+	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionPickup, Item: game.ItemAmmo38})
+	after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionPickup, Item: game.ItemAmmo38})
+	if after.Viewer.LastActionOutcome != "Failed to pick up .38 special: it was already taken or is no longer in the room." ||
+		after.Viewer.LastActionRound != 1 {
+		t.Fatalf("loser outcome = %q round %d", after.Viewer.LastActionOutcome, after.Viewer.LastActionRound)
+	}
+	winner := registrySnapshot(t, registry, sessions[0])
+	if winner.Viewer.LastActionOutcome != "Picked up .38 special." || winner.Viewer.LastActionRound != 1 {
+		t.Fatalf("winner outcome = %q round %d", winner.Viewer.LastActionOutcome, winner.Viewer.LastActionRound)
+	}
+	if !participants[0].player.HasItem(game.ItemAmmo38) || participants[1].player.HasItem(game.ItemAmmo38) {
+		t.Fatalf("contested pickup inventories: p1=%+v p2=%+v", participants[0].player.Inventory, participants[1].player.Inventory)
+	}
+
+	// An uncontested pickup succeeds for the viewer who took it.
+	room.world.Rooms[start].Items = []game.Item{{Type: game.ItemBandage, Power: 16}}
+	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionWait})
+	afterPickup := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionPickup, Item: game.ItemBandage})
+	if afterPickup.Viewer.LastActionOutcome != "Picked up Bandage." || afterPickup.Viewer.LastActionRound != 2 {
+		t.Fatalf("second pickup outcome = %q round %d", afterPickup.Viewer.LastActionOutcome, afterPickup.Viewer.LastActionRound)
+	}
+
+	// Wait outcomes are explicit too.
+	mvpSubmit(t, registry, sessions[0], Action{Kind: ActionWait})
+	waited := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionWait})
+	if waited.Viewer.LastActionOutcome != "Waited." || waited.Viewer.LastActionRound != 3 {
+		t.Fatalf("wait outcome = %q round %d", waited.Viewer.LastActionOutcome, waited.Viewer.LastActionRound)
+	}
+}
+
+func TestGrenadeExplosionLogAndOutcomeConfirmDestination(t *testing.T) {
+	world := mvpGridWorld(2, 1, game.Pos{X: 0, Y: 0})
+	registry, _, participants, sessions := mvpActiveFixture(t, 1, world)
+	participants[0].player.Inventory = []game.Item{{Type: game.ItemGrenade, Power: 25}}
+	after := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemGrenade, Direction: "east", Distance: 1})
+	if after.Viewer.LastActionOutcome != "Threw grenade east (1 room); it exploded at (1, 0)." {
+		t.Fatalf("grenade outcome = %q", after.Viewer.LastActionOutcome)
+	}
+	if !logContains(after.Log, "A grenade exploded at (1, 0).") {
+		t.Fatalf("grenade explosion log missing: %v", after.Log)
+	}
+}

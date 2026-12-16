@@ -508,6 +508,7 @@ func (room *match) resolveRoundLocked() {
 		action := *actor.locked
 		dest, ok := directionNeighbor(actor.player.Position, action.Direction)
 		if !ok {
+			room.setOutcomeLocked(actor, "Failed to move: invalid direction.")
 			continue
 		}
 		actor.player.Position = dest
@@ -518,6 +519,7 @@ func (room *match) resolveRoundLocked() {
 			room.world.Explored[dest] = destRoom
 		}
 		room.addNoiseLocked(dest, game.MoveNoise)
+		room.setOutcomeLocked(actor, fmt.Sprintf("Moved %s to (%d, %d).", action.Direction, dest.X, dest.Y))
 		room.appendLogLocked(fmt.Sprintf("Seat %d moved to (%d, %d).", actor.Seat, dest.X, dest.Y))
 	}
 
@@ -530,15 +532,20 @@ func (room *match) resolveRoundLocked() {
 		}
 		action := *actor.locked
 		switch action.Kind {
+		case ActionWait:
+			room.setOutcomeLocked(actor, "Waited.")
 		case ActionPickup:
+			itemName := game.ItemName(action.Item)
 			position := actor.player.Position
 			currentRoom := room.world.Rooms[position]
 			if currentRoom == nil {
+				room.setOutcomeLocked(actor, fmt.Sprintf("Failed to pick up %s: room unavailable.", itemName))
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to pick up an item.", actor.Seat))
 				continue
 			}
 			itemIndex := firstItemIndex(currentRoom.Items, action.Item)
 			if itemIndex < 0 {
+				room.setOutcomeLocked(actor, fmt.Sprintf("Failed to pick up %s: it was already taken or is no longer in the room.", itemName))
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to pick up an item.", actor.Seat))
 				continue
 			}
@@ -546,18 +553,29 @@ func (room *match) resolveRoundLocked() {
 			currentRoom.Items = append(currentRoom.Items[:itemIndex], currentRoom.Items[itemIndex+1:]...)
 			if !actor.player.AddItem(item) {
 				currentRoom.Items = append(currentRoom.Items, item)
+				room.setOutcomeLocked(actor, fmt.Sprintf("Failed to pick up %s: inventory full.", itemName))
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to pick up an item.", actor.Seat))
 				continue
 			}
 			if item.Type == game.ItemKeycard {
 				actor.player.FoundKeycard = true
 			}
+			room.setOutcomeLocked(actor, fmt.Sprintf("Picked up %s.", itemName))
 			room.appendLogLocked(fmt.Sprintf("Seat %d picked up an item.", actor.Seat))
 		case ActionDropItem:
+			itemName := game.ItemName(action.Item)
 			position := actor.player.Position
 			currentRoom := room.world.Rooms[position]
 			itemIndex := firstItemIndex(actor.player.Inventory, action.Item)
 			if currentRoom == nil || len(currentRoom.Items) >= MaxRoomItems || itemIndex < 0 {
+				switch {
+				case currentRoom == nil:
+					room.setOutcomeLocked(actor, fmt.Sprintf("Failed to drop %s: room unavailable.", itemName))
+				case len(currentRoom.Items) >= MaxRoomItems:
+					room.setOutcomeLocked(actor, fmt.Sprintf("Failed to drop %s: room is full (6 items).", itemName))
+				default:
+					room.setOutcomeLocked(actor, fmt.Sprintf("Failed to drop %s: item not held.", itemName))
+				}
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to drop an item.", actor.Seat))
 				continue
 			}
@@ -567,6 +585,7 @@ func (room *match) resolveRoundLocked() {
 			if dropped.Type == game.ItemKeycard && !actor.player.HasItem(game.ItemKeycard) {
 				actor.player.FoundKeycard = false
 			}
+			room.setOutcomeLocked(actor, fmt.Sprintf("Dropped %s.", itemName))
 			room.appendLogLocked(fmt.Sprintf("Seat %d dropped an item.", actor.Seat))
 		case ActionUseItem:
 			switch action.Item {
@@ -581,6 +600,7 @@ func (room *match) resolveRoundLocked() {
 			case game.ItemKeycard:
 				room.useKeycardLocked(actor, action)
 			default:
+				room.setOutcomeLocked(actor, "Failed to use item: unsupported item.")
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to use an item.", actor.Seat))
 			}
 		case ActionReload:
@@ -597,15 +617,21 @@ func (room *match) resolveRoundLocked() {
 		action := *actor.locked
 		damage := game.PlayerAttackDamage(actor.player.Strength)
 		room.addNoiseLocked(actor.player.Position, game.AttackNoise)
-		if action.TargetKind != TargetIntruder {
-			continue
-		}
-		for i := range room.intruders {
-			if room.intruders[i].ID == action.TargetID && room.intruders[i].Alive {
-				intruderDamage[action.TargetID] += damage
-				intruderAttackers[action.TargetID] = append(intruderAttackers[action.TargetID], actor)
-				break
+		hit := false
+		if action.TargetKind == TargetIntruder {
+			for i := range room.intruders {
+				if room.intruders[i].ID == action.TargetID && room.intruders[i].Alive {
+					intruderDamage[action.TargetID] += damage
+					intruderAttackers[action.TargetID] = append(intruderAttackers[action.TargetID], actor)
+					hit = true
+					break
+				}
 			}
+		}
+		if hit {
+			room.setOutcomeLocked(actor, fmt.Sprintf("Attacked %s for %d damage.", action.TargetID, damage))
+		} else {
+			room.setOutcomeLocked(actor, "Attack failed: target was unavailable.")
 		}
 	}
 	survivors := make([]game.Enemy, 0, len(room.intruders))

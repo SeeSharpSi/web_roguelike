@@ -110,14 +110,17 @@ Errors are JSON: `{"error":{"code":"...","message":"..."}}` with the same HTTP
 statuses as the HTML routes. Observation includes `room`, `viewer`, `crew`,
 `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` (with IDs
 and request fields), `host_actions`, `armed_charges`, and `results` only after
-`Finished`. Inventory and room item views carry `name`, a rules/effect
+`Finished`. The viewer carries `last_action_outcome` and `last_action_round`
+for its own most recently resolved action; other participants' outcomes stay
+private. Inventory and room item views carry `name`, a rules/effect
 `description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity`
 fields. Walls carry `passable`, `door`, `destructible`, `open`, and `broken`;
-closed doors block movement and throws. Prompts render item descriptions/counts
-and door state so agents can discover bandage healing/targets, bandage and
-grenade damage rolls, key-card uses, ammo stacks, reload counts, and delayed
-charge explosions. Other players' hidden roles/keycard state/objective progress
-are not exposed before `Finished`.
+closed doors block movement and throws. Prompts render item descriptions/counts,
+door state, the viewer's last action result, finished/lobby status wording, and
+the simultaneous-resolution and indirect kill-objective rules so agents can
+discover bandage healing/targets, damage rolls, key-card uses, ammo stacks,
+contested pickups, reload counts, and delayed charge explosions. Other players'
+hidden roles/keycard state/objective progress are not exposed before `Finished`.
 
 Adding a new game mechanic should update `match.LegalActions`/`match.HostActions`
 and the `gameapi.Observation` DTO; API clients then discover the new action IDs

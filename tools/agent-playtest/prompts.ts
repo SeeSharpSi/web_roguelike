@@ -42,7 +42,15 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
   lines.push(
     `You: P${obs.viewer.seat} ${obs.viewer.username} ("${obs.viewer.character_name}") | ${obs.viewer.alive ? "ALIVE" : "DEAD"} | HP ${obs.viewer.health}, stamina ${obs.viewer.stamina}, strength ${obs.viewer.strength} | at ${obs.viewer.position.coordinate} (${obs.viewer.position.x},${obs.viewer.position.y})`,
   );
-  lines.push(`You are ${obs.viewer.locked ? "LOCKED IN for this round" : "not locked in yet"}.`);
+  if (obs.room.status === "active") {
+    lines.push(`You are ${obs.viewer.locked ? "LOCKED IN for this round" : "not locked in yet"}.`);
+  } else if (obs.room.status === "finished") {
+    lines.push("The game is finished; no further actions can be locked.");
+  } else if (obs.room.status === "lobby") {
+    lines.push("The game is in the lobby; waiting for the host to start.");
+  } else {
+    lines.push(`Room status: ${obs.room.status}.`);
+  }
   if (obs.viewer.role) {
     const target =
       obs.viewer.role.target_seat && obs.viewer.role.target_seat > 0
@@ -55,6 +63,10 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
   }
   lines.push(lineOrNone("Your inventory", obs.viewer.inventory.map(itemSummary)));
   lines.push(`Found keycard: ${obs.viewer.found_keycard ? "yes" : "no"} | Intruders killed: ${obs.viewer.intruders_killed}`);
+  if (obs.viewer.last_action_outcome) {
+    const roundTag = obs.viewer.last_action_round ? ` (round ${obs.viewer.last_action_round})` : "";
+    lines.push(`Your last resolved action result${roundTag}: ${obs.viewer.last_action_outcome}`);
+  }
 
   const room = obs.current_room;
   lines.push(`Current room ${room.position.coordinate}:`);
@@ -124,7 +136,7 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
     }
   }
 
-  lines.push("Legal actions you may lock now:");
+  lines.push(obs.room.status === "active" ? "Legal actions you may lock now:" : "Legal actions available:");
   if (obs.legal_actions.length === 0) {
     lines.push("  (none)");
   } else {
@@ -136,9 +148,10 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
 }
 
 const TURN_SYSTEM_PROMPT = `You are playing Rune, a multiplayer simultaneous-action hidden-role survival game.
-Each round every living player secretly locks exactly ONE action. Once all living players have locked, all locked actions resolve simultaneously, intruders act, noise decays, and the next round begins. The game ends after round 20, when all crew are dead, or when the host finishes.
+Each round every living player secretly locks exactly ONE action. Once all living players have locked, all locked actions resolve simultaneously in that round; the round counter advances to the next round afterward. All moves resolve simultaneously, so chasing a moving player can swap rooms or oscillate across rounds. Intruders act after crew actions, then noise decays. The game ends after round 20, when all crew are dead, or when the host finishes.
 You control only your own player. You know only your own hidden role/objective and the information shown in the observation; other players' roles are secret.
-Pursue your objective and keep your character alive. Use only an action_id from the "Legal actions you may lock now" list. Item effects, ammo/use counts, and door states are listed in the observation; area-of-effect items can hurt teammates too. Prefer clear, direct play; explain any suspected bug in your final post-game report, not in your action.
+Pursue your objective and keep your character alive. Use only an action_id from the "Legal actions you may lock now" list. Item effects, ammo/use counts, and door states are listed in the observation; area-of-effect items can hurt teammates too. Direct attacks may only target intruders: players cannot directly attack each other, and a kill-player objective completes only when the target is eliminated indirectly by intruders, hazards, or non-target-specific area effects. Only one living player can take a contested room item; check "Your last resolved action result" for failed pickups or other action outcomes. Intruders attack a living player in their room if present, otherwise move toward the highest-noise room or nearest living player; noise decays by one each round and only charted rooms reveal intruders and noise. The .38 revolver is a reloadable placeholder and cannot fire yet.
+Prefer clear, direct play; explain any suspected bug in your final post-game report, not in your action.
 Respond with ONLY one JSON object (no markdown, no prose outside JSON):
 {"action_id":"<id from legal actions>","reason":"<short reason>"}`;
 

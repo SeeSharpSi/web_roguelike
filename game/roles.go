@@ -47,7 +47,7 @@ func (r Role) ObjectiveText() string {
 		if r.TargetSeat < 1 {
 			return ""
 		}
-		return "Eliminate player " + itoa(r.TargetSeat) + "."
+		return "Eliminate player " + itoa(r.TargetSeat) + " indirectly: direct attacks on players are forbidden; the target must die to intruders, hazards, or area effects."
 	case RoleKillIntruder:
 		return "Kill at least one intruder."
 	case RoleExploreSector:

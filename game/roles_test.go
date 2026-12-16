@@ -13,7 +13,7 @@ func TestRoleLabelsAndObjectives(t *testing.T) {
 		label     string
 		objective string
 	}{
-		{Role{Kind: RoleKillPlayer, TargetSeat: 3}, "Kill player 3", "Eliminate player 3."},
+		{Role{Kind: RoleKillPlayer, TargetSeat: 3}, "Kill player 3", "Eliminate player 3 indirectly: direct attacks on players are forbidden; the target must die to intruders, hazards, or area effects."},
 		{Role{Kind: RoleKillIntruder}, "Kill an intruder", "Kill at least one intruder."},
 		{Role{Kind: RoleExploreSector}, "Explore the sector", "Chart at least 20 rooms as a crew."},
 		{Role{Kind: RoleFindKeycard}, "Find a keycard", "Recover a keycard and stay alive until the end."},

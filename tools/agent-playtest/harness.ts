@@ -173,6 +173,33 @@ export function checkObservationInvariants(
   return anomalies;
 }
 
+export function reconcileResolvedActionOutcomes(
+  players: Array<{ seat: number; history: AgentHistoryEntry[] }>,
+  observations: Observation[],
+): void {
+  for (const observation of observations) {
+    const player = players.find((candidate) => candidate.seat === observation.viewer.seat);
+    if (!player) continue;
+    for (let index = player.history.length - 1; index >= 0; index--) {
+      const entry = player.history[index];
+      if (!entry.submitted || !entry.outcome?.startsWith("locked for round ")) {
+        continue;
+      }
+      const resolved =
+        observation.room.round > entry.round || observation.room.status === "finished";
+      if (!resolved) break;
+      const outcome =
+        observation.viewer.last_action_outcome && observation.viewer.last_action_round === entry.round
+          ? observation.viewer.last_action_outcome
+          : observation.room.status === "finished"
+            ? `not resolved: game finished in round ${entry.round}`
+            : `resolved in round ${entry.round}`;
+      entry.outcome = outcome;
+      break;
+    }
+  }
+}
+
 function limitErrorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -404,6 +431,7 @@ export async function runPlaytest(options: PlaytestOptions): Promise<{ report: P
       );
       recordObservations(iterations, observations);
       checkAndTrack(iterations, observations);
+      reconcileResolvedActionOutcomes(players, observations);
 
       if (observations.some((observation) => observation.room.status === "finished")) {
         finalObservations = observations;
@@ -592,15 +620,18 @@ export async function runPlaytest(options: PlaytestOptions): Promise<{ report: P
 
       for (const result of submissionResults) {
         const { item, status, errorMessage, responseObservation } = result;
-        const resolvedToNextRound =
-          responseObservation && responseObservation.room.round > item.observation.room.round;
+        const resolved =
+          responseObservation !== undefined &&
+          (responseObservation.room.round > item.observation.room.round ||
+            responseObservation.room.status === "finished");
         const outcome = errorMessage
           ? `error: ${errorMessage}`
-          : resolvedToNextRound
-            ? `locked; round resolved to ${responseObservation.room.round}`
-            : responseObservation?.room.status === "finished"
-              ? "locked; game finished"
-              : "locked";
+          : resolved && responseObservation
+            ? responseObservation.viewer.last_action_outcome &&
+              responseObservation.viewer.last_action_round === item.observation.room.round
+              ? responseObservation.viewer.last_action_outcome
+              : `resolved in round ${item.observation.room.round}`
+            : `locked for round ${item.observation.room.round}`;
         item.player.history.push({
           round: item.observation.room.round,
           lock_round: item.observation.room.round,
@@ -666,6 +697,7 @@ export async function runPlaytest(options: PlaytestOptions): Promise<{ report: P
       checkAndTrack(iterations, finalObservations);
     }
 
+    reconcileResolvedActionOutcomes(players, finalObservations);
     const finalBySeat = new Map<number, Observation>();
     for (const observation of finalObservations) {
       finalBySeat.set(observation.viewer.seat, observation);

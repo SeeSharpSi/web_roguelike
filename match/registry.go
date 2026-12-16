@@ -49,6 +49,8 @@ type ParticipantView struct {
 	Seat              int
 	Player            game.Player
 	Locked            bool
+	LastActionOutcome string
+	LastActionRound   int
 	ObjectiveComplete bool
 	Winner            bool
 }
@@ -110,6 +112,8 @@ type participant struct {
 	player            game.Player
 	activeSessionID   string
 	locked            *Action
+	lastOutcome       string
+	lastOutcomeRound  int
 	objectiveComplete bool
 	winner            bool
 }
@@ -382,6 +386,10 @@ func (room *match) participantViewLocked(member, viewer *participant) Participan
 		Seat:     member.Seat,
 		Player:   player,
 		Locked:   member.locked != nil,
+	}
+	if member.id == viewer.id {
+		view.LastActionOutcome = member.lastOutcome
+		view.LastActionRound = member.lastOutcomeRound
 	}
 	if revive {
 		view.ObjectiveComplete = member.objectiveComplete

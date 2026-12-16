@@ -104,7 +104,7 @@ func TestDirectiveRendersRoleLabelObjectiveAndPlaceholder(t *testing.T) {
 	html := renderMVPRoomState(t, snapshot)
 	for _, fragment := range []string{
 		`Kill player 2`,
-		`Eliminate player 2.`,
+		`Eliminate player 2 indirectly: direct attacks on players are forbidden; the target must die to intruders, hazards, or area effects.`,
 		`IN PROGRESS`,
 	} {
 		if !strings.Contains(html, fragment) {
@@ -468,7 +468,7 @@ func TestFinishedRoomRevealsRolesObjectivesAndResults(t *testing.T) {
 		`Survive the expedition`,
 		`Stay alive until the game ends.`,
 		`Kill player 1`,
-		`Eliminate player 1.`,
+		`Eliminate player 1 indirectly: direct attacks on players are forbidden; the target must die to intruders, hazards, or area effects.`,
 		`Find a keycard`,
 		`Recover a keycard and stay alive until the end.`,
 		`Game started.`,

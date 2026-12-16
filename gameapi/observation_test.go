@@ -99,7 +99,7 @@ func TestBuildObservationViewerAndActions(t *testing.T) {
 		t.Fatalf("viewer view = %+v", observation.Viewer)
 	}
 	if observation.Viewer.Role == nil || observation.Viewer.Role.Kind != "kill_player" ||
-		observation.Viewer.Role.TargetSeat != 2 || observation.Viewer.Role.Objective != "Eliminate player 2." {
+		observation.Viewer.Role.TargetSeat != 2 || observation.Viewer.Role.Objective != "Eliminate player 2 indirectly: direct attacks on players are forbidden; the target must die to intruders, hazards, or area effects." {
 		t.Fatalf("viewer role = %+v", observation.Viewer.Role)
 	}
 	if len(observation.Crew) != 2 || observation.Crew[0].Seat != 1 || observation.Crew[1].Seat != 2 {
@@ -255,7 +255,7 @@ func TestBuildObservationExposesItemDetailsWallStateAndArmedCharges(t *testing.T
 		t.Fatalf("ammo view = %+v", item)
 	}
 	revolver := inventory[game.ItemRevolver]
-	if revolver.Loaded != 2 || revolver.Capacity != 6 || !strings.Contains(revolver.Description, "loaded 2/6") {
+	if revolver.Loaded != 2 || revolver.Capacity != 6 || !strings.Contains(revolver.Description, "loaded 2/6") || !strings.Contains(revolver.Description, "firing is not implemented") {
 		t.Fatalf("revolver view = %+v", revolver)
 	}
 	if item := inventory[game.ItemGrenade]; item.Power != 28 || !strings.Contains(item.Description, "deals 28 damage") {
@@ -298,5 +298,30 @@ func TestBuildObservationExposesItemDetailsWallStateAndArmedCharges(t *testing.T
 		if !strings.Contains(text, field) {
 			t.Errorf("observation JSON missing %s", field)
 		}
+	}
+}
+
+func TestBuildObservationExposesViewerLastActionOutcome(t *testing.T) {
+	snapshot := apiFixture()
+	snapshot.Viewer.LastActionOutcome = "Failed to pick up .38 special: it was already taken or is no longer in the room."
+	snapshot.Viewer.LastActionRound = 2
+	snapshot.Players[0].LastActionOutcome = snapshot.Viewer.LastActionOutcome
+	snapshot.Players[1].LastActionOutcome = "should stay hidden"
+	observation := Build(snapshot)
+	if observation.Viewer.LastActionOutcome != snapshot.Viewer.LastActionOutcome || observation.Viewer.LastActionRound != 2 {
+		t.Fatalf("viewer outcome = %q round %d", observation.Viewer.LastActionOutcome, observation.Viewer.LastActionRound)
+	}
+	payload, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, field := range []string{`"last_action_outcome":"Failed to pick up .38 special:`, `"last_action_round":2`} {
+		if !strings.Contains(text, field) {
+			t.Errorf("observation JSON missing %s", field)
+		}
+	}
+	if strings.Contains(text, "should stay hidden") {
+		t.Fatal("other participant outcome leaked into observation")
 	}
 }

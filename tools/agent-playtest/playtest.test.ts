@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkObservationInvariants } from "./harness";
+import { checkObservationInvariants, reconcileResolvedActionOutcomes } from "./harness";
 import { parseSetCookieHeader } from "./http";
 import { extractJsonObject } from "./llm";
 import {
@@ -162,6 +162,112 @@ describe("item and wall prompt formatting", () => {
     expect(messages[1].content).toContain("door closed [blocked]");
     expect(messages[1].content).toContain("Armed charges");
     expect(messages[1].content).toContain("23 damage, explodes round 2");
+  });
+});
+
+describe("finished state and action outcome prompts", () => {
+  test("finished observation does not claim the viewer is not locked in", () => {
+    const base = makeObservation();
+    const finished: Observation = {
+      ...base,
+      room: { ...base.room, status: "finished", round: 20, end_reason: "The round limit was reached." },
+      viewer: {
+        ...base.viewer,
+        locked: false,
+        last_action_outcome: "Waited.",
+        last_action_round: 20,
+        legal_actions: [],
+      },
+      legal_actions: [],
+    };
+    const messages = buildTurnMessages(finished, []);
+    const prompt = messages[1].content;
+    expect(prompt).toContain("The game is finished; no further actions can be locked.");
+    expect(prompt).not.toContain("not locked in yet");
+    expect(prompt).toContain("Your last resolved action result (round 20): Waited.");
+    expect(prompt).toContain("Legal actions available:");
+  });
+
+  test("active observation explains action outcomes and rules", () => {
+    const base = makeObservation();
+    const observation: Observation = {
+      ...base,
+      viewer: {
+        ...base.viewer,
+        last_action_outcome: "Failed to pick up .38 special: it was already taken or is no longer in the room.",
+        last_action_round: 1,
+      },
+    };
+    const messages = buildTurnMessages(observation, []);
+    expect(messages[1].content).toContain("Your last resolved action result (round 1): Failed to pick up .38 special");
+    expect(messages[0].content).toContain("players cannot directly attack each other");
+    expect(messages[0].content).toContain("Only one living player can take a contested room item");
+    expect(messages[0].content).toContain("All moves resolve simultaneously");
+  });
+});
+
+describe("action outcome reconciliation", () => {
+  test("updates pending history entries with resolved outcomes", () => {
+    const base = makeObservation();
+    const history = [
+      {
+        round: 1,
+        lock_round: 1,
+        action_id: "pickup:ammo_38",
+        label: "Pick up .38 special",
+        reason: "grab ammo",
+        submitted: true,
+        outcome: "locked for round 1",
+      },
+    ];
+    const players = [{ seat: 1, history }];
+    const roundTwo: Observation = {
+      ...base,
+      room: { ...base.room, round: 2 },
+      viewer: {
+        ...base.viewer,
+        last_action_outcome: "Failed to pick up .38 special: it was already taken or is no longer in the room.",
+        last_action_round: 1,
+      },
+    };
+    reconcileResolvedActionOutcomes(players, [roundTwo]);
+    expect(history[0].outcome).toBe("Failed to pick up .38 special: it was already taken or is no longer in the room.");
+  });
+
+  test("does not mark unresolved actions or reuse stale outcomes", () => {
+    const base = makeObservation();
+    const history = [
+      {
+        round: 2,
+        lock_round: 2,
+        action_id: "wait",
+        label: "Wait",
+        reason: "hold",
+        submitted: true,
+        outcome: "locked for round 2",
+      },
+    ];
+    const players = [{ seat: 1, history }];
+    const stillRoundTwo: Observation = {
+      ...base,
+      room: { ...base.room, round: 2, status: "active" },
+      viewer: {
+        ...base.viewer,
+        locked: true,
+        last_action_outcome: "Moved east to (1, 0).",
+        last_action_round: 1,
+      },
+    };
+    reconcileResolvedActionOutcomes(players, [stillRoundTwo]);
+    expect(history[0].outcome).toBe("locked for round 2");
+
+    const hostFinished: Observation = {
+      ...base,
+      room: { ...base.room, round: 2, status: "finished" },
+      viewer: { ...base.viewer, last_action_outcome: "Moved east to (1, 0).", last_action_round: 1 },
+    };
+    reconcileResolvedActionOutcomes(players, [hostFinished]);
+    expect(history[0].outcome).toBe("not resolved: game finished in round 2");
   });
 });
 

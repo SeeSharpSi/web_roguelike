@@ -69,21 +69,23 @@ type RoleView struct {
 }
 
 type ViewerInfo struct {
-	Seat            int               `json:"seat"`
-	Username        string            `json:"username"`
-	CharacterName   string            `json:"character_name"`
-	Alive           bool              `json:"alive"`
-	Health          int               `json:"health"`
-	Stamina         int               `json:"stamina"`
-	Strength        float64           `json:"strength"`
-	Position        PositionView      `json:"position"`
-	Locked          bool              `json:"locked"`
-	IsHost          bool              `json:"is_host"`
-	Role            *RoleView         `json:"role,omitempty"`
-	Inventory       []ItemView        `json:"inventory"`
-	FoundKeycard    bool              `json:"found_keycard"`
-	IntrudersKilled int               `json:"intruders_killed"`
-	LegalActions    []LegalActionView `json:"legal_actions"`
+	Seat              int               `json:"seat"`
+	Username          string            `json:"username"`
+	CharacterName     string            `json:"character_name"`
+	Alive             bool              `json:"alive"`
+	Health            int               `json:"health"`
+	Stamina           int               `json:"stamina"`
+	Strength          float64           `json:"strength"`
+	Position          PositionView      `json:"position"`
+	Locked            bool              `json:"locked"`
+	IsHost            bool              `json:"is_host"`
+	Role              *RoleView         `json:"role,omitempty"`
+	Inventory         []ItemView        `json:"inventory"`
+	FoundKeycard      bool              `json:"found_keycard"`
+	IntrudersKilled   int               `json:"intruders_killed"`
+	LastActionOutcome string            `json:"last_action_outcome,omitempty"`
+	LastActionRound   int               `json:"last_action_round,omitempty"`
+	LegalActions      []LegalActionView `json:"legal_actions"`
 }
 
 type CrewMemberView struct {
@@ -226,20 +228,22 @@ func Build(snapshot match.Snapshot) Observation {
 			Log:          append([]string(nil), snapshot.Log...),
 		},
 		Viewer: ViewerInfo{
-			Seat:            viewer.Seat,
-			Username:        viewer.Username,
-			CharacterName:   viewer.Player.Name,
-			Alive:           viewer.Player.Alive,
-			Health:          viewer.Player.Health,
-			Stamina:         viewer.Player.Stamina,
-			Strength:        viewer.Player.Strength,
-			Position:        positionView(viewer.Player.Position, snapshot.World.Length),
-			Locked:          viewer.Locked,
-			IsHost:          viewer.ID == snapshot.HostPlayerID,
-			Role:            ownRoleView(viewer.Player.Role),
-			Inventory:       inventory,
-			FoundKeycard:    viewer.Player.FoundKeycard,
-			IntrudersKilled: viewer.Player.IntrudersKilled,
+			Seat:              viewer.Seat,
+			Username:          viewer.Username,
+			CharacterName:     viewer.Player.Name,
+			Alive:             viewer.Player.Alive,
+			Health:            viewer.Player.Health,
+			Stamina:           viewer.Player.Stamina,
+			Strength:          viewer.Player.Strength,
+			Position:          positionView(viewer.Player.Position, snapshot.World.Length),
+			Locked:            viewer.Locked,
+			IsHost:            viewer.ID == snapshot.HostPlayerID,
+			Role:              ownRoleView(viewer.Player.Role),
+			Inventory:         inventory,
+			FoundKeycard:      viewer.Player.FoundKeycard,
+			IntrudersKilled:   viewer.Player.IntrudersKilled,
+			LastActionOutcome: viewer.LastActionOutcome,
+			LastActionRound:   viewer.LastActionRound,
 		},
 		Crew: crew,
 	}

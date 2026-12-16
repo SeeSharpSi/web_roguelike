@@ -171,6 +171,8 @@ func (r *Registry) Start(code, sessionID string) (Snapshot, error) {
 			member.player.Role = role
 		}
 		member.locked = nil
+		member.lastOutcome = ""
+		member.lastOutcomeRound = 0
 		member.objectiveComplete = false
 		member.winner = false
 	}

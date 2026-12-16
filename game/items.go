@@ -151,7 +151,7 @@ func ItemDescription(item Item) string {
 	case ItemClapper:
 		return "Clapper: throw up to 2 rooms through open passages; makes loud noise in the target room."
 	case ItemAmmo38:
-		return fmt.Sprintf(".38 special ammunition x%d: reload a .38 revolver; one reload action can load multiple rounds.", item.EffectiveCount())
+		return fmt.Sprintf(".38 special ammunition x%d: reload a .38 revolver; one reload action can load multiple rounds. Ammunition does not enable attacks on players.", item.EffectiveCount())
 	case ItemKeycard:
 		if item.Uses > 0 {
 			return fmt.Sprintf("Key card: opens or closes an unbroken adjacent door (%d uses remaining).", item.Uses)
@@ -160,7 +160,7 @@ func ItemDescription(item Item) string {
 	case ItemGrenade:
 		return fmt.Sprintf("Grenade: throw up to 2 rooms through open passages; deals %d damage to every player and enemy in the target room.", item.EffectivePower())
 	case ItemRevolver:
-		return fmt.Sprintf(".38 revolver (loaded %d/%d): uses .38 special ammunition.", item.Loaded, WeaponCapacity(item.Type))
+		return fmt.Sprintf(".38 revolver (loaded %d/%d): placeholder weapon reloaded with .38 special ammunition; firing is not implemented yet.", item.Loaded, WeaponCapacity(item.Type))
 	default:
 		return string(item.Type)
 	}

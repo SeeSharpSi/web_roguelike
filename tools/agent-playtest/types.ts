@@ -124,6 +124,8 @@ export interface Observation {
     inventory: ItemInfo[];
     found_keycard: boolean;
     intruders_killed: number;
+    last_action_outcome?: string;
+    last_action_round?: number;
     legal_actions: LegalAction[];
   };
   crew: CrewMember[];
