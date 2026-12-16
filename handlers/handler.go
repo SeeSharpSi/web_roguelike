@@ -63,6 +63,14 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /rooms/{code}/resolve", h.Resolve)
 	mux.HandleFunc("POST /rooms/{code}/finish", h.Finish)
 	mux.HandleFunc("POST /rooms/{code}/leave", h.Leave)
+	mux.HandleFunc("POST /api/rooms", h.APICreateRoom)
+	mux.HandleFunc("POST /api/rooms/join", h.APIJoinRoom)
+	mux.HandleFunc("GET /api/rooms/{code}/observation", h.APIObservation)
+	mux.HandleFunc("POST /api/rooms/{code}/start", h.APIStart)
+	mux.HandleFunc("POST /api/rooms/{code}/actions", h.APIAction)
+	mux.HandleFunc("POST /api/rooms/{code}/resolve", h.APIResolve)
+	mux.HandleFunc("POST /api/rooms/{code}/finish", h.APIFinish)
+	mux.HandleFunc("POST /api/rooms/{code}/leave", h.APILeave)
 }
 
 func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {

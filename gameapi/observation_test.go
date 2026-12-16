@@ -1,0 +1,207 @@
+package gameapi
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"seesharpsi/web_roguelike/game"
+	"seesharpsi/web_roguelike/match"
+)
+
+func apiFixture() match.Snapshot {
+	pos := game.Pos{X: 2, Y: 2}
+	room := &game.Room{
+		NWall: game.Wall{Type: game.WallDestructible, Health: 50},
+		SWall: game.Wall{Type: game.WallIndestructible},
+		EWall: game.Wall{Type: game.WallEmpty},
+		WWall: game.Wall{Type: game.WallDoor},
+		Items: []game.Item{{Type: game.ItemMedGel}},
+	}
+	world := game.Map{
+		Width:    5,
+		Length:   5,
+		Rooms:    map[game.Pos]*game.Room{pos: room},
+		StartPos: pos,
+		Explored: map[game.Pos]*game.Room{pos: room},
+	}
+	viewer := match.ParticipantView{
+		ID:       "p1",
+		Username: "Alice",
+		Seat:     1,
+		Player: game.Player{
+			Name:            "Ada",
+			Alive:           true,
+			Health:          88,
+			Stamina:         70,
+			Strength:        0.95,
+			Position:        pos,
+			Role:            game.Role{Kind: game.RoleKillPlayer, TargetSeat: 2},
+			Inventory:       []game.Item{{Type: game.ItemCharge}, {Type: game.ItemClapper}},
+			FoundKeycard:    true,
+			IntrudersKilled: 1,
+		},
+	}
+	other := match.ParticipantView{
+		ID:       "p2",
+		Username: "Bob",
+		Seat:     2,
+		Player: game.Player{
+			Name:     "Bo",
+			Alive:    true,
+			Health:   80,
+			Stamina:  60,
+			Strength: 0.9,
+			Position: pos,
+		},
+	}
+	return match.Snapshot{
+		Code:         "ABCDEF",
+		Status:       match.Active,
+		HostPlayerID: "p1",
+		Players:      []match.ParticipantView{viewer, other},
+		Viewer:       viewer,
+		World:        world,
+		Revision:     7,
+		Moves: game.PossibleMoves{
+			East: game.MoveOption{Possible: true},
+			West: game.MoveOption{Possible: true, ThroughDoor: true},
+		},
+		Round:     2,
+		MaxRounds: match.DefaultMaxRounds,
+		Log:       []string{"Round 2 begins."},
+		Noise:     map[game.Pos]int{pos: 2},
+		Intruders: []game.Enemy{
+			game.NewIntruder("intruder-1", pos),
+		},
+	}
+}
+
+func TestBuildObservationViewerAndActions(t *testing.T) {
+	observation := Build(apiFixture())
+	if observation.SchemaVersion != SchemaVersion {
+		t.Fatalf("schema version = %d, want %d", observation.SchemaVersion, SchemaVersion)
+	}
+	if observation.Room.Code != "ABCDEF" || observation.Room.Status != "active" ||
+		observation.Room.Round != 2 || observation.Room.MaxRounds != match.DefaultMaxRounds ||
+		observation.Room.Revision != 7 || observation.Room.HostSeat != 1 {
+		t.Fatalf("room view = %+v", observation.Room)
+	}
+	if observation.Viewer.Seat != 1 || observation.Viewer.Username != "Alice" ||
+		observation.Viewer.CharacterName != "Ada" || !observation.Viewer.IsHost ||
+		!observation.Viewer.FoundKeycard || observation.Viewer.IntrudersKilled != 1 {
+		t.Fatalf("viewer view = %+v", observation.Viewer)
+	}
+	if observation.Viewer.Role == nil || observation.Viewer.Role.Kind != "kill_player" ||
+		observation.Viewer.Role.TargetSeat != 2 || observation.Viewer.Role.Objective != "Eliminate player 2." {
+		t.Fatalf("viewer role = %+v", observation.Viewer.Role)
+	}
+	if len(observation.Crew) != 2 || observation.Crew[0].Seat != 1 || observation.Crew[1].Seat != 2 {
+		t.Fatalf("crew = %+v", observation.Crew)
+	}
+	if observation.CurrentRoom.Position.Coordinate != "C3" {
+		t.Fatalf("current room coordinate = %q, want C3", observation.CurrentRoom.Position.Coordinate)
+	}
+	if observation.CurrentRoom.Walls.North.Type != game.WallDestructible ||
+		observation.CurrentRoom.Walls.North.Health != 50 ||
+		!observation.CurrentRoom.Walls.North.Destructible ||
+		!observation.CurrentRoom.Walls.East.Passable ||
+		!observation.CurrentRoom.Walls.West.Door {
+		t.Fatalf("walls = %+v", observation.CurrentRoom.Walls)
+	}
+	if len(observation.CurrentRoom.Items) != 1 || observation.CurrentRoom.Items[0].Type != game.ItemMedGel ||
+		len(observation.CurrentRoom.Intruders) != 1 || observation.CurrentRoom.Noise != 2 {
+		t.Fatalf("current room = %+v", observation.CurrentRoom)
+	}
+	if len(observation.VisibleIntruders) != 1 || observation.VisibleIntruders[0].ID != "intruder-1" ||
+		observation.VisibleIntruders[0].Position.Coordinate != "C3" {
+		t.Fatalf("visible intruders = %+v", observation.VisibleIntruders)
+	}
+	if len(observation.VisibleNoise) != 1 || observation.VisibleNoise[0].Amount != 2 {
+		t.Fatalf("visible noise = %+v", observation.VisibleNoise)
+	}
+
+	legalIDs := make([]string, 0, len(observation.LegalActions))
+	for _, action := range observation.LegalActions {
+		legalIDs = append(legalIDs, action.ID)
+		if action.ID == "" || action.Kind == "" || action.Label == "" || action.Request.Action == "" {
+			t.Fatalf("incomplete legal action = %+v", action)
+		}
+		if action.Kind == "attack" && action.Request.TargetKind != "intruder" {
+			t.Fatalf("attack action targets %q", action.Request.TargetKind)
+		}
+	}
+	for _, want := range []string{
+		"wait",
+		"move_east",
+		"move_west",
+		"pickup:med_gel",
+		"drop_item:charge",
+		"use_item:charge:north",
+		"use_item:clapper:east",
+		"attack:intruder:intruder-1",
+	} {
+		found := false
+		for _, id := range legalIDs {
+			if id == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("legal actions missing %q: %v", want, legalIDs)
+		}
+	}
+	if len(observation.Viewer.LegalActions) != len(observation.LegalActions) {
+		t.Fatalf("viewer legal actions len = %d, want %d", len(observation.Viewer.LegalActions), len(observation.LegalActions))
+	}
+	if len(observation.HostActions) != 2 {
+		t.Fatalf("host actions = %+v, want resolve and finish", observation.HostActions)
+	}
+	if observation.Results != nil {
+		t.Fatalf("results exposed before finish: %+v", observation.Results)
+	}
+}
+
+func TestBuildObservationFinishedRevealsResults(t *testing.T) {
+	snapshot := apiFixture()
+	snapshot.Status = match.Finished
+	snapshot.EndReason = "The round limit was reached."
+	snapshot.Players[1].Player.Role = game.Role{Kind: game.RoleSurvive}
+	snapshot.Players[1].ObjectiveComplete = true
+	snapshot.Players[1].Winner = true
+	observation := Build(snapshot)
+	if len(observation.Results) != 2 {
+		t.Fatalf("results count = %d, want 2", len(observation.Results))
+	}
+	if observation.Results[1].Role.Kind != "survive" || !observation.Results[1].Winner || !observation.Results[1].ObjectiveComplete {
+		t.Fatalf("result = %+v", observation.Results[1])
+	}
+	if len(observation.LegalActions) != 0 || len(observation.HostActions) != 0 {
+		t.Fatalf("finished observation exposes actions: legal=%v host=%v", observation.LegalActions, observation.HostActions)
+	}
+}
+
+func TestObservationJSONShape(t *testing.T) {
+	payload, err := json.Marshal(Build(apiFixture()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, field := range []string{
+		`"schema_version":1`,
+		`"legal_actions"`,
+		`"host_actions"`,
+		`"current_room"`,
+		`"visible_intruders"`,
+		`"visible_noise"`,
+		`"username":"Bob"`,
+	} {
+		if !strings.Contains(text, field) {
+			t.Errorf("observation JSON missing %s", field)
+		}
+	}
+	if strings.Contains(text, `"results"`) {
+		t.Error("active observation JSON contains results")
+	}
+}

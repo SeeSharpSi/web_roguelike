@@ -1,0 +1,8 @@
+{
+  "name": "rune-agent-playtest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  }
+}

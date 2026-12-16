@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	mathrand "math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -72,6 +73,10 @@ type Snapshot struct {
 type Registry struct {
 	mutex sync.Mutex
 	rooms map[string]*match
+
+	seeded  bool
+	seedMu  sync.Mutex
+	seedRng *mathrand.Rand
 }
 
 type match struct {
@@ -84,6 +89,7 @@ type match struct {
 	players        map[string]*participant
 	usernameIndex  map[string]string
 	world          game.Map
+	rng            *mathrand.Rand
 	revision       uint64
 	lastActivity   time.Time
 	round          int
@@ -111,6 +117,44 @@ const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 // NewRegistry creates an empty in-memory match registry.
 func NewRegistry() *Registry {
 	return &Registry{rooms: make(map[string]*match)}
+}
+
+// NewSeededRegistry creates an empty in-memory match registry whose room codes,
+// map generation, character generation, and role assignment are deterministic
+// for the given seed. It is intended for local dev servers and reproducible
+// playtests; production uses NewRegistry.
+func NewSeededRegistry(seed uint64) *Registry {
+	return &Registry{
+		rooms:   make(map[string]*match),
+		seeded:  true,
+		seedRng: newSeededRand(seed),
+	}
+}
+
+func newSeededRand(seed uint64) *mathrand.Rand {
+	return mathrand.New(mathrand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+}
+
+func (r *Registry) nextSeededSeed() (uint64, bool) {
+	if r == nil || !r.seeded || r.seedRng == nil {
+		return 0, false
+	}
+	r.seedMu.Lock()
+	defer r.seedMu.Unlock()
+	return r.seedRng.Uint64(), true
+}
+
+func (r *Registry) nextRoomCode() (string, error) {
+	if r == nil || !r.seeded || r.seedRng == nil {
+		return newRoomCode()
+	}
+	r.seedMu.Lock()
+	defer r.seedMu.Unlock()
+	var code [6]byte
+	for i := range code {
+		code[i] = codeAlphabet[r.seedRng.IntN(len(codeAlphabet))]
+	}
+	return string(code[:]), nil
 }
 
 // NormalizeCode trims surrounding whitespace and uppercases a room code.
@@ -184,9 +228,17 @@ func (r *Registry) Create(sessionID, username string) (Snapshot, error) {
 	}
 
 	world := game.Map{}
-	world.Generate_map()
 	player := game.Player{}
-	player.Generate_player()
+	var roomRng *mathrand.Rand
+	if seed, ok := r.nextSeededSeed(); ok {
+		generationRng := newSeededRand(seed)
+		world.Generate_map(generationRng)
+		player.Generate_player(generationRng)
+		roomRng = newSeededRand(seed ^ 0xa5a5a5a5a5a5a5a5)
+	} else {
+		world.Generate_map()
+		player.Generate_player()
+	}
 	player.Position = world.StartPos
 	playerID, err := newPlayerID()
 	if err != nil {
@@ -203,7 +255,7 @@ func (r *Registry) Create(sessionID, username string) (Snapshot, error) {
 	}
 
 	for {
-		code, err := newRoomCode()
+		code, err := r.nextRoomCode()
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("generate room code: %w", err)
 		}
@@ -216,6 +268,7 @@ func (r *Registry) Create(sessionID, username string) (Snapshot, error) {
 			players:        map[string]*participant{playerID: member},
 			usernameIndex:  map[string]string{usernameKey: playerID},
 			world:          world,
+			rng:            roomRng,
 			revision:       1,
 			lastActivity:   now,
 		}

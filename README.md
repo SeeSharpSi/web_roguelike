@@ -26,6 +26,8 @@ Placeholder intruders spawn in rooms farthest from the start. After crew actions
 
 ## Routes
 
+### HTML / HTMX
+
 - `GET /healthz`: Plain-text health check used by container monitoring.
 - `GET /`: Create or join room forms.
 - `POST /rooms`: Create a room.
@@ -39,6 +41,31 @@ Placeholder intruders spawn in rooms farthest from the start. After crew actions
 - `POST /rooms/{code}/finish`: The host finishes the game.
 - `POST /rooms/{code}/leave`: Abandon the current player.
 - `GET /test`: Template demo.
+
+### JSON API
+
+The same backend also exposes viewer-specific JSON endpoints authenticated with the session cookie. They return the complete observation needed by clients or AI players, including `room`, `viewer`, `crew`, `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` with stable action IDs and request fields, `host_actions`, and revealed `results` only after `Finished`. Hidden roles and progress for other players are never exposed before `Finished`.
+
+- `POST /api/rooms` body `{"username":"..."}` -> `201` observation + session cookie.
+- `POST /api/rooms/join` body `{"code":"...","username":"..."}` -> `200` observation + session cookie.
+- `GET /api/rooms/{code}/observation` -> `200` observation.
+- `POST /api/rooms/{code}/start` -> `200` observation (host).
+- `POST /api/rooms/{code}/actions` body `{"action_id":"..."}` or explicit action fields (`action`, `direction`, `item`, `target_kind`, `target_id`) -> `200` observation.
+- `POST /api/rooms/{code}/resolve` -> `200` observation (host AFK escape).
+- `POST /api/rooms/{code}/finish` -> `200` observation (host).
+- `POST /api/rooms/{code}/leave` -> `200` `{"left":true}`.
+
+API errors are JSON: `{"error":{"code":"...","message":"..."}}` with the same HTTP statuses as the HTML routes. New mechanics should update `match.LegalActions`/`match.HostActions` and `gameapi.Observation` so they are exposed automatically in observations and `action_id` submissions; see `tools/agent-playtest/README.md` for the full schema.
+
+## Local Dev Server And AI Playtest
+
+For deterministic local testing, run the loopback-only dev server. It uses seed-derived room codes, maps, items, players, and roles and is not part of the production container:
+
+```sh
+go run ./cmd/devserver -address=http://127.0.0.1 -port=19779 -seed=1
+```
+
+`./run_test.sh` starts a fresh dev server on a free loopback port, runs a four-player playthrough with low-powered OpenAI-compatible chat agents against the JSON API, and writes `report.md`, `report.json`, `transcript.jsonl`, `observations.jsonl`, `final-observations.json`, and `server.log` under `playtest-reports/<timestamp>/`. Configure the model endpoint with `RUNE_AGENT_BASE_URL` and `RUNE_AGENT_MODEL` (plus optional `RUNE_AGENT_REASONING_EFFORT` and `RUNE_AGENT_API_KEY`); see `tools/agent-playtest/README.md` for options and defaults.
 
 ## Interface
 
@@ -61,7 +88,10 @@ go test ./...
 go test -race ./...
 go vet ./...
 go build -o /dev/null .
+bun test tools/agent-playtest
 ```
+
+`./run_test.sh` performs a live multi-agent playtest and calls the configured model endpoint.
 
 With the server running, execute `scripts/test-rooms.playwright.js` through the Playwright MCP `browser_run_code_unsafe` tool using its `filename` parameter. The suite uses independent browser contexts to check shared maps, room isolation, movement, reconnects after losing cookies, previous-session revocation, host transfer, and room closure.
 

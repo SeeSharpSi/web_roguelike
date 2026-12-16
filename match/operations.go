@@ -59,7 +59,11 @@ func (r *Registry) Join(code, sessionID, username string) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("generate player ID: %w", err)
 	}
 	player := game.Player{}
-	player.Generate_player()
+	if room.rng != nil {
+		player.Generate_player(room.rng)
+	} else {
+		player.Generate_player()
+	}
 	player.Position = room.world.StartPos
 	member := &participant{
 		id:              playerID,
@@ -152,7 +156,12 @@ func (r *Registry) Start(code, sessionID string) (Snapshot, error) {
 	}
 
 	ordered := room.orderedParticipantsLocked()
-	roles := game.AssignRoles(len(ordered))
+	var roles []game.Role
+	if room.rng != nil {
+		roles = game.AssignRoles(len(ordered), room.rng)
+	} else {
+		roles = game.AssignRoles(len(ordered))
+	}
 	for i, member := range ordered {
 		if i < len(roles) {
 			role := roles[i]
