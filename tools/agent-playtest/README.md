@@ -70,8 +70,8 @@ Harness options (`./run_test.sh --help` also shows them via the harness):
 - `--agent-timeout-ms N` (default 60000)
 - `--agent-concurrency N` (default 4)
 - `--temperature X` (default 0.6)
-- `--max-tokens N` (default 512)
-- `--report-max-tokens N` (default 1024)
+- `--max-tokens N` (default 1024)
+- `--report-max-tokens N` (default 4096)
 - `--model NAME`, `--llm-base-url URL`, `--llm-retries N`
 - `--verbose`
 

@@ -43,8 +43,8 @@ Options:
   --agent-timeout-ms N       Per-request model timeout in ms (default: 60000)
   --agent-concurrency N      Concurrent model calls (default: 4)
   --temperature X            Sampling temperature (default: 0.6)
-  --max-tokens N             Max tokens for turn responses (default: 512)
-  --report-max-tokens N      Max tokens for post-game report responses (default: 1024)
+  --max-tokens N             Max tokens for turn responses (default: 1024)
+  --report-max-tokens N      Max tokens for post-game report responses (default: 4096)
   --model NAME               Chat model (default: RUNE_AGENT_MODEL env, else discover from /models)
   --reasoning-effort LEVEL   Optional reasoning_effort request field (default: RUNE_AGENT_REASONING_EFFORT env)
   --llm-base-url URL         OpenAI-compatible base URL (default: RUNE_AGENT_BASE_URL or http://10.0.0.85:9292/v1)
@@ -92,8 +92,8 @@ function parseCli(argv: string[], env: Record<string, string | undefined>): CliV
     agentTimeoutMs: 60000,
     agentConcurrency: 4,
     temperature: 0.6,
-    maxTokens: 512,
-    reportMaxTokens: 1024,
+    maxTokens: 1024,
+    reportMaxTokens: 4096,
     model: env.RUNE_AGENT_MODEL ?? "",
     reasoningEffort: env.RUNE_AGENT_REASONING_EFFORT ?? "",
     llmBaseUrl: env.RUNE_AGENT_BASE_URL ?? "http://10.0.0.85:9292/v1",
