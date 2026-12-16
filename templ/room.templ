@@ -34,6 +34,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 	{{ charted := len(snapshot.World.Explored) }}
 	{{ items := roomItems(snapshot) }}
 	{{ inventory := inventoryItems(snapshot) }}
+	{{ reloadMax := reloadMaxForInventory(snapshot.Viewer.Player.Inventory) }}
 	{{ targets := attackTargets(snapshot) }}
 	{{ intruders := visibleIntruders(snapshot) }}
 	{{ logEntries := recentLog(snapshot) }}
@@ -378,10 +379,12 @@ templ RoomState(snapshot match.Snapshot, message string) {
 									<div class="inventory-item-head">
 										<span class={ "item-glyph item-glyph-" + item.Class } aria-hidden="true">{ item.Glyph }</span>
 										<span class="inventory-item-name">{ item.Name }</span>
+										<span class="inventory-item-stack">{ item.StackLabel }</span>
 									</div>
+									<p class="inventory-item-description">{ item.Description }</p>
 									<div class="inventory-actions">
-										if item.Passive {
-											<span class="inventory-token">Passive token</span>
+										if item.Unusable {
+											<span class="inventory-token">Unusable (0 uses)</span>
 										} else if item.CanUse {
 											if item.NeedsDirection {
 												<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type }>
@@ -394,6 +397,12 @@ templ RoomState(snapshot match.Snapshot, message string) {
 															<option value="east">East</option>
 															<option value="west">West</option>
 														</select>
+														if item.NeedsDistance {
+															<select name="distance" class="inventory-direction" aria-label={ "Distance for " + item.Name }>
+																<option value="1">1 room</option>
+																<option value="2">2 rooms</option>
+															</select>
+														}
 														<button type="submit" class="inventory-button">Use</button>
 													} else {
 														<select name="direction" class="inventory-direction" aria-label={ "Direction for " + item.Name } disabled>
@@ -402,9 +411,38 @@ templ RoomState(snapshot match.Snapshot, message string) {
 															<option value="east">East</option>
 															<option value="west">West</option>
 														</select>
+														if item.NeedsDistance {
+															<select name="distance" class="inventory-direction" aria-label={ "Distance for " + item.Name } disabled>
+																<option value="1">1 room</option>
+																<option value="2">2 rooms</option>
+															</select>
+														}
 														<button type="submit" class="inventory-button" disabled>Use</button>
 													}
 												</form>
+											} else if item.Type == "bandage" {
+												<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type }>
+													<input type="hidden" name="action" value="use_item"/>
+													<input type="hidden" name="item" value={ item.Type }/>
+													if canAct {
+														<button type="submit" class="inventory-button">Use</button>
+													} else {
+														<button type="submit" class="inventory-button" disabled>Use</button>
+													}
+												</form>
+												for _, target := range bandageTargets(snapshot) {
+													<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type } data-use-target={ target.ID }>
+														<input type="hidden" name="action" value="use_item"/>
+														<input type="hidden" name="item" value={ item.Type }/>
+														<input type="hidden" name="target_kind" value="player"/>
+														<input type="hidden" name="target_id" value={ target.ID }/>
+														if canAct {
+															<button type="submit" class="inventory-button">Heal { target.Label }</button>
+														} else {
+															<button type="submit" class="inventory-button" disabled>Heal { target.Label }</button>
+														}
+													</form>
+												}
 											} else {
 												<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-use-item={ item.Type }>
 													<input type="hidden" name="action" value="use_item"/>
@@ -416,6 +454,28 @@ templ RoomState(snapshot match.Snapshot, message string) {
 													}
 												</form>
 											}
+										}
+										if item.Type == "revolver_38" && reloadMax > 0 {
+											<form class="inventory-form inventory-use-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-reload-weapon="revolver_38">
+												<input type="hidden" name="action" value="reload"/>
+												<input type="hidden" name="item" value="ammo_38"/>
+												<input type="hidden" name="weapon" value="revolver_38"/>
+												if canAct {
+													<select name="count" class="inventory-direction" aria-label="Rounds to load into revolver">
+														for count := 1; count <= reloadMax; count++ {
+															<option value={ strconv.Itoa(count) }>{ strconv.Itoa(count) }</option>
+														}
+													</select>
+													<button type="submit" class="inventory-button">Reload</button>
+												} else {
+													<select name="count" class="inventory-direction" aria-label="Rounds to load into revolver" disabled>
+														for count := 1; count <= reloadMax; count++ {
+															<option value={ strconv.Itoa(count) }>{ strconv.Itoa(count) }</option>
+														}
+													</select>
+													<button type="submit" class="inventory-button" disabled>Reload</button>
+												}
+											</form>
 										}
 										<form class="inventory-form inventory-drop-form" method="post" action={ "/rooms/" + snapshot.Code + "/actions" } hx-post={ "/rooms/" + snapshot.Code + "/actions" } hx-target="#room-state" hx-swap="outerMorph" hx-sync="#room-sync:queue" hx-disable="find button" data-drop-item={ item.Type }>
 											<input type="hidden" name="action" value="drop_item"/>
@@ -453,7 +513,7 @@ templ RoomState(snapshot match.Snapshot, message string) {
 							if slot < len(items) {
 								{{ item := items[slot] }}
 								<button type="button" class={ quickSlotClass(slot) } data-quick-slot={ strconv.Itoa(slot) } data-room-code={ snapshot.Code } data-item-name={ item.Name } data-item-description={ item.Description } data-item-type={ item.Type } aria-pressed={ strconv.FormatBool(slot == 0) } aria-label={ fmt.Sprintf("Inspect %s in room slot %d", item.Name, slot+1) }>
-									<span class="slot-topline"><span>{ strconv.Itoa(slot + 1) }</span><span>×1</span></span>
+									<span class="slot-topline"><span>{ strconv.Itoa(slot + 1) }</span><span>{ item.StackLabel }</span></span>
 									<span class={ "item-glyph item-glyph-" + item.Class } aria-hidden="true">{ item.Glyph }</span>
 									<span class="slot-item-name">{ item.Name }</span>
 								</button>

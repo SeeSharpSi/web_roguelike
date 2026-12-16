@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -253,7 +254,7 @@ func TestActionPartialLockSecondActionConflictAndPeerResolution(t *testing.T) {
 func TestActionPickupDropAndUseItemForms(t *testing.T) {
 	app := newRoomTestApp()
 	host := app.client()
-	code, _ := createRoomWithStartItem(t, app, host, game.ItemMedGel, false)
+	code, _ := createRoomWithStartItem(t, app, host, game.ItemBandage, false)
 	if response := host.post("/rooms/"+code+"/start", url.Values{}); response.Code != http.StatusSeeOther {
 		t.Fatalf("start status = %d; body=%s", response.Code, response.Body.String())
 	}
@@ -262,16 +263,16 @@ func TestActionPickupDropAndUseItemForms(t *testing.T) {
 
 	pickup := host.post("/rooms/"+code+"/actions", url.Values{
 		"action": {"pickup"},
-		"item":   {"  med_gel  "},
+		"item":   {"  bandage  "},
 	})
 	assertStatus(t, pickup, http.StatusSeeOther)
 	assertNoStore(t, pickup)
 	afterPickup := mustSnapshot(t, app, code, host.sessionID(t))
-	if !playerHasItem(afterPickup.Viewer.Player, game.ItemMedGel) {
-		t.Fatalf("pickup did not add med_gel to inventory: %+v", afterPickup.Viewer.Player.Inventory)
+	if !playerHasItem(afterPickup.Viewer.Player, game.ItemBandage) {
+		t.Fatalf("pickup did not add bandage to inventory: %+v", afterPickup.Viewer.Player.Inventory)
 	}
-	if roomHasItem(afterPickup.World.Rooms[afterPickup.Viewer.Player.Position], game.ItemMedGel) {
-		t.Fatal("pickup left med_gel in room")
+	if roomHasItem(afterPickup.World.Rooms[afterPickup.Viewer.Player.Position], game.ItemBandage) {
+		t.Fatal("pickup left bandage in room")
 	}
 	if afterPickup.Round != 2 || !containsLog(afterPickup.Log, "Seat 1 picked up an item.") {
 		t.Fatalf("pickup result round=%d log=%v", afterPickup.Round, afterPickup.Log)
@@ -279,16 +280,16 @@ func TestActionPickupDropAndUseItemForms(t *testing.T) {
 
 	drop := host.postHTMX("/rooms/"+code+"/actions", url.Values{
 		"action": {" DROP_ITEM "},
-		"item":   {" med_gel "},
+		"item":   {" bandage "},
 	})
 	assertStatus(t, drop, http.StatusOK)
 	assertNoStore(t, drop)
 	afterDrop := mustSnapshot(t, app, code, host.sessionID(t))
-	if playerHasItem(afterDrop.Viewer.Player, game.ItemMedGel) {
-		t.Fatalf("drop left med_gel in inventory: %+v", afterDrop.Viewer.Player.Inventory)
+	if playerHasItem(afterDrop.Viewer.Player, game.ItemBandage) {
+		t.Fatalf("drop left bandage in inventory: %+v", afterDrop.Viewer.Player.Inventory)
 	}
-	if !roomHasItem(afterDrop.World.Rooms[afterDrop.Viewer.Player.Position], game.ItemMedGel) {
-		t.Fatal("drop did not place med_gel in room")
+	if !roomHasItem(afterDrop.World.Rooms[afterDrop.Viewer.Player.Position], game.ItemBandage) {
+		t.Fatal("drop did not place bandage in room")
 	}
 	if afterDrop.Round != 3 || !containsLog(afterDrop.Log, "Seat 1 dropped an item.") {
 		t.Fatalf("drop result round=%d log=%v", afterDrop.Round, afterDrop.Log)
@@ -296,33 +297,43 @@ func TestActionPickupDropAndUseItemForms(t *testing.T) {
 
 	repickup := host.post("/rooms/"+code+"/actions", url.Values{
 		"action": {"PickUp"},
-		"item":   {"med_gel"},
+		"item":   {"bandage"},
 	})
 	assertStatus(t, repickup, http.StatusSeeOther)
 	afterRepickup := mustSnapshot(t, app, code, host.sessionID(t))
-	if !playerHasItem(afterRepickup.Viewer.Player, game.ItemMedGel) {
-		t.Fatalf("second pickup did not add med_gel to inventory: %+v", afterRepickup.Viewer.Player.Inventory)
+	if !playerHasItem(afterRepickup.Viewer.Player, game.ItemBandage) {
+		t.Fatalf("second pickup did not add bandage to inventory: %+v", afterRepickup.Viewer.Player.Inventory)
+	}
+	bandagePower := 0
+	for _, item := range afterRepickup.Viewer.Player.Inventory {
+		if item.Type == game.ItemBandage {
+			bandagePower = item.EffectivePower()
+		}
+	}
+	if bandagePower < game.BandageHealMin || bandagePower > game.BandageHealMax {
+		t.Fatalf("picked bandage heal power = %d, want %d..%d", bandagePower, game.BandageHealMin, game.BandageHealMax)
 	}
 
 	use := host.post("/rooms/"+code+"/actions", url.Values{
 		"action": {" USE_ITEM "},
-		"item":   {" med_gel "},
+		"item":   {" bandage "},
 	})
 	assertStatus(t, use, http.StatusSeeOther)
 	assertNoStore(t, use)
 	afterUse := mustSnapshot(t, app, code, host.sessionID(t))
-	if playerHasItem(afterUse.Viewer.Player, game.ItemMedGel) {
-		t.Fatalf("use_item left med_gel in inventory: %+v", afterUse.Viewer.Player.Inventory)
+	if playerHasItem(afterUse.Viewer.Player, game.ItemBandage) {
+		t.Fatalf("use_item left bandage in inventory: %+v", afterUse.Viewer.Player.Inventory)
 	}
-	wantHealth := beforeHealth + game.HealAmount
+	wantHealth := beforeHealth + bandagePower
 	if wantHealth > 100 {
 		wantHealth = 100
 	}
 	if afterUse.Viewer.Player.Health != wantHealth {
-		t.Fatalf("health after med_gel = %d, want %d", afterUse.Viewer.Player.Health, wantHealth)
+		t.Fatalf("health after bandage = %d, want %d", afterUse.Viewer.Player.Health, wantHealth)
 	}
-	if afterUse.Round != 5 || !containsLog(afterUse.Log, "Seat 1 used med_gel.") {
-		t.Fatalf("use result round=%d log=%v", afterUse.Round, afterUse.Log)
+	wantLog := "Seat 1 used a bandage and healed " + strconv.Itoa(bandagePower) + " health."
+	if afterUse.Round != 5 || !containsLog(afterUse.Log, wantLog) {
+		t.Fatalf("use result round=%d log=%v, want %q", afterUse.Round, afterUse.Log, wantLog)
 	}
 }
 
@@ -397,8 +408,8 @@ func TestActionInvalidFormsReturn422AndRenderedRoomState(t *testing.T) {
 		{name: "blank action defaults to move and blank direction is invalid", form: url.Values{}},
 		{name: "pickup missing item", form: url.Values{"action": {"pickup"}}},
 		{name: "pickup absent item", form: url.Values{"action": {"pickup"}, "item": {"no_such_item"}}},
-		{name: "drop item not held", form: url.Values{"action": {"drop_item"}, "item": {"med_gel"}}},
-		{name: "use item not held", form: url.Values{"action": {"use_item"}, "item": {"med_gel"}}},
+		{name: "drop item not held", form: url.Values{"action": {"drop_item"}, "item": {"bandage"}}},
+		{name: "use item not held", form: url.Values{"action": {"use_item"}, "item": {"bandage"}}},
 		{name: "use keycard invalid", form: url.Values{"action": {"use_item"}, "item": {"keycard"}}},
 		{name: "attack self", form: url.Values{"action": {"attack"}, "target_kind": {"player"}, "target_id": {selfID}}},
 		{name: "attack missing target id", form: url.Values{"action": {"attack"}, "target_kind": {"player"}}},

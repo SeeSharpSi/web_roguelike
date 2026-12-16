@@ -130,7 +130,20 @@ export class GameClient {
     return this.request<Observation>("POST", `/api/rooms/${encodeURIComponent(code)}/start`, {});
   }
 
-  async action(code: string, body: { action_id?: string; action?: string; direction?: string; item?: string; target_kind?: string; target_id?: string }): Promise<Observation> {
+  async action(
+    code: string,
+    body: {
+      action_id?: string;
+      action?: string;
+      direction?: string;
+      item?: string;
+      weapon?: string;
+      distance?: number;
+      count?: number;
+      target_kind?: string;
+      target_id?: string;
+    },
+  ): Promise<Observation> {
     return this.request<Observation>("POST", `/api/rooms/${encodeURIComponent(code)}/actions`, body);
   }
 

@@ -35,7 +35,7 @@ func LegalActions(snapshot Snapshot) []LegalAction {
 		return nil
 	}
 
-	actions := make([]LegalAction, 0, 16)
+	actions := make([]LegalAction, 0, 24)
 	actions = append(actions, LegalAction{
 		ID:     "wait",
 		Kind:   ActionWait,
@@ -103,39 +103,99 @@ func LegalActions(snapshot Snapshot) []LegalAction {
 			})
 		}
 	}
-	if viewer.Player.HasItem(game.ItemMedGel) {
+	if viewer.Player.HasItem(game.ItemBandage) {
 		actions = append(actions, LegalAction{
-			ID:     "use_item:med_gel",
+			ID:     "use_item:bandage",
 			Kind:   ActionUseItem,
-			Label:  "Use med gel",
-			Action: Action{Kind: ActionUseItem, Item: game.ItemMedGel},
+			Label:  "Use bandage on self",
+			Action: Action{Kind: ActionUseItem, Item: game.ItemBandage},
 		})
+		for _, member := range snapshot.Players {
+			if member.ID == viewer.ID || !member.Player.Alive || member.Player.Position != pos {
+				continue
+			}
+			actions = append(actions, LegalAction{
+				ID:    "use_item:bandage:player:" + member.ID,
+				Kind:  ActionUseItem,
+				Label: fmt.Sprintf("Use bandage on P%d %s", member.Seat, member.Player.Name),
+				Action: Action{
+					Kind:       ActionUseItem,
+					Item:       game.ItemBandage,
+					TargetKind: TargetPlayer,
+					TargetID:   member.ID,
+				},
+			})
+		}
 	}
 	if viewer.Player.HasItem(game.ItemCharge) {
-		for _, direction := range []string{"north", "south", "east", "west"} {
+		for _, direction := range compassDirections {
 			wall, ok := wallForDirection(room, direction)
-			if !ok || wall.Type != game.WallDestructible {
+			if !ok || !chargeTargetsBarrier(*wall) {
 				continue
+			}
+			target := "destructible wall"
+			if wall.IsDoor() {
+				target = "closed " + doorLabel(*wall)
 			}
 			actions = append(actions, LegalAction{
 				ID:     "use_item:charge:" + direction,
 				Kind:   ActionUseItem,
-				Label:  fmt.Sprintf("Use charge on the %s destructible wall", direction),
+				Label:  fmt.Sprintf("Place charge on the %s %s", direction, target),
 				Action: Action{Kind: ActionUseItem, Item: game.ItemCharge, Direction: direction},
 			})
 		}
 	}
-	if viewer.Player.HasItem(game.ItemClapper) {
-		for _, direction := range []string{"north", "south", "east", "west"} {
-			option, ok := moveOptionForDirection(snapshot.Moves, direction)
-			if !ok || !option.Possible {
+	for _, throwable := range []struct {
+		item   game.ItemType
+		action string
+	}{{game.ItemClapper, "Throw"}, {game.ItemGrenade, "Throw"}} {
+		if !viewer.Player.HasItem(throwable.item) {
+			continue
+		}
+		for _, direction := range compassDirections {
+			for distance := 1; distance <= 2; distance++ {
+				if _, ok := snapshot.World.ThrowDestination(pos, direction, distance); !ok {
+					continue
+				}
+				actions = append(actions, LegalAction{
+					ID:     fmt.Sprintf("use_item:%s:%s:%d", throwable.item, direction, distance),
+					Kind:   ActionUseItem,
+					Label:  fmt.Sprintf("%s %s %s (%s)", throwable.action, itemDisplayName(throwable.item), direction, roomsLabel(distance)),
+					Action: Action{Kind: ActionUseItem, Item: throwable.item, Direction: direction, Distance: distance},
+				})
+			}
+		}
+	}
+	if viewer.Player.HasUsableKeycard() {
+		for _, direction := range compassDirections {
+			wall, ok := wallForDirection(room, direction)
+			if !ok || !wall.IsDoor() || wall.Broken {
 				continue
 			}
+			verb := "Open"
+			if wall.Open {
+				verb = "Close"
+			}
 			actions = append(actions, LegalAction{
-				ID:     "use_item:clapper:" + direction,
+				ID:     "use_item:keycard:" + direction,
 				Kind:   ActionUseItem,
-				Label:  "Throw clapper " + direction,
-				Action: Action{Kind: ActionUseItem, Item: game.ItemClapper, Direction: direction},
+				Label:  fmt.Sprintf("%s the %s %s with key card", verb, direction, doorLabel(*wall)),
+				Action: Action{Kind: ActionUseItem, Item: game.ItemKeycard, Direction: direction},
+			})
+		}
+	}
+	if maxRounds := maxReloadRounds(&viewer.Player, game.ItemRevolver, game.ItemAmmo38); maxRounds > 0 {
+		for count := 1; count <= maxRounds; count++ {
+			actions = append(actions, LegalAction{
+				ID:    fmt.Sprintf("reload:%s:%s:%d", game.ItemAmmo38, game.ItemRevolver, count),
+				Kind:  ActionReload,
+				Label: fmt.Sprintf("Reload revolver with %s", roundsLabel(count)),
+				Action: Action{
+					Kind:   ActionReload,
+					Item:   game.ItemAmmo38,
+					Weapon: game.ItemRevolver,
+					Count:  count,
+				},
 			})
 		}
 	}
@@ -205,17 +265,13 @@ func HostActions(snapshot Snapshot) []HostAction {
 	}
 }
 
-func itemDisplayName(itemType game.ItemType) string {
-	switch itemType {
-	case game.ItemMedGel:
-		return "med gel"
-	case game.ItemCharge:
-		return "charge"
-	case game.ItemKeycard:
-		return "keycard"
-	case game.ItemClapper:
-		return "clapper"
-	default:
-		return string(itemType)
+func doorLabel(wall game.Wall) string {
+	if wall.Type == game.WallHiddenDoor {
+		return "hidden door"
 	}
+	return "door"
+}
+
+func itemDisplayName(itemType game.ItemType) string {
+	return game.ItemName(itemType)
 }

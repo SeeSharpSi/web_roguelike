@@ -40,17 +40,15 @@ func (m *Map) roomExists(pos Pos) bool {
 }
 
 func moveOption(wall Wall, neighborExists bool) MoveOption {
-	if !neighborExists {
+	if !neighborExists || !wall.Passable() {
 		return MoveOption{}
 	}
+	option := MoveOption{Possible: true}
 	switch wall.Type {
-	case WallEmpty:
-		return MoveOption{Possible: true}
 	case WallDoor:
-		return MoveOption{Possible: true, ThroughDoor: true}
+		option.ThroughDoor = true
 	case WallHiddenDoor:
-		return MoveOption{Possible: true, ThroughHiddenDoor: true}
-	default:
-		return MoveOption{}
+		option.ThroughHiddenDoor = true
 	}
+	return option
 }

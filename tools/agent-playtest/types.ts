@@ -7,6 +7,12 @@ export interface Position {
 export interface ItemInfo {
   type: string;
   name: string;
+  description: string;
+  count?: number;
+  uses?: number;
+  power?: number;
+  loaded?: number;
+  capacity?: number;
 }
 
 export interface RoleInfo {
@@ -22,6 +28,16 @@ export interface WallInfo {
   passable: boolean;
   door: boolean;
   destructible: boolean;
+  open: boolean;
+  broken: boolean;
+}
+
+export interface ArmedChargeInfo {
+  position: Position;
+  direction: string;
+  damage: number;
+  explodes_round: number;
+  owner_seat?: number;
 }
 
 export interface IntruderInfo {
@@ -36,6 +52,9 @@ export interface LegalActionRequest {
   action?: string;
   direction?: string;
   item?: string;
+  weapon?: string;
+  distance?: number;
+  count?: number;
   target_kind?: string;
   target_id?: string;
 }
@@ -124,6 +143,7 @@ export interface Observation {
   visible_noise: Array<{ position: Position; amount: number }>;
   legal_actions: LegalAction[];
   host_actions: HostAction[];
+  armed_charges: ArmedChargeInfo[];
   results?: ResultInfo[];
 }
 

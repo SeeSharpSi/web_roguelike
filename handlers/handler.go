@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -442,10 +443,15 @@ func parseActionForm(r *http.Request) match.Action {
 	if kind == "" {
 		kind = string(match.ActionMove)
 	}
+	distance, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("distance")))
+	count, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("count")))
 	return match.Action{
 		Kind:       match.ActionKind(kind),
 		Direction:  strings.ToLower(strings.TrimSpace(r.FormValue("direction"))),
 		Item:       game.ItemType(strings.TrimSpace(r.FormValue("item"))),
+		Weapon:     game.ItemType(strings.TrimSpace(r.FormValue("weapon"))),
+		Distance:   distance,
+		Count:      count,
 		TargetKind: match.TargetKind(strings.ToLower(strings.TrimSpace(r.FormValue("target_kind")))),
 		TargetID:   strings.TrimSpace(r.FormValue("target_id")),
 	}

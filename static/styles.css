@@ -3022,3 +3022,55 @@ form.htmx-request button[type="submit"] {
 		transition-duration: 0.01ms !important;
 	}
 }
+
+.inventory-item-head {
+	order: 1;
+}
+
+.inventory-actions {
+	order: 2;
+}
+
+.inventory-item-stack {
+	margin-left: auto;
+	color: var(--amber);
+	font-size: calc(8 * var(--ui-unit));
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	white-space: nowrap;
+}
+
+.inventory-item-description {
+	order: 3;
+	flex: 1 1 100%;
+	margin: 0;
+	color: var(--text-secondary);
+	font-size: calc(8 * var(--ui-unit));
+	line-height: calc(11 * var(--ui-unit));
+}
+
+.item-glyph-grenade {
+	color: var(--danger);
+}
+
+.item-glyph-ammo38,
+.item-glyph-revolver {
+	color: var(--amber);
+}
+
+.item-glyph-keycard {
+	color: var(--cyan);
+}
+
+.item-detail-glyph.item-glyph-grenade {
+	color: var(--danger);
+}
+
+.item-detail-glyph.item-glyph-ammo38,
+.item-detail-glyph.item-glyph-revolver {
+	color: var(--amber);
+}
+
+.item-detail-glyph.item-glyph-keycard {
+	color: var(--cyan);
+}

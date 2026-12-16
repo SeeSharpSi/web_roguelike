@@ -16,12 +16,18 @@ func apiFixture() match.Snapshot {
 		SWall: game.Wall{Type: game.WallIndestructible},
 		EWall: game.Wall{Type: game.WallEmpty},
 		WWall: game.Wall{Type: game.WallDoor},
-		Items: []game.Item{{Type: game.ItemMedGel}},
+		Items: []game.Item{{Type: game.ItemBandage}},
 	}
+	eastOne := game.Pos{X: 3, Y: 2}
+	eastTwo := game.Pos{X: 4, Y: 2}
 	world := game.Map{
-		Width:    5,
-		Length:   5,
-		Rooms:    map[game.Pos]*game.Room{pos: room},
+		Width:  5,
+		Length: 5,
+		Rooms: map[game.Pos]*game.Room{
+			pos:     room,
+			eastOne: {WWall: game.Wall{Type: game.WallEmpty}, EWall: game.Wall{Type: game.WallEmpty}},
+			eastTwo: {WWall: game.Wall{Type: game.WallEmpty}},
+		},
 		StartPos: pos,
 		Explored: map[game.Pos]*game.Room{pos: room},
 	}
@@ -109,7 +115,7 @@ func TestBuildObservationViewerAndActions(t *testing.T) {
 		!observation.CurrentRoom.Walls.West.Door {
 		t.Fatalf("walls = %+v", observation.CurrentRoom.Walls)
 	}
-	if len(observation.CurrentRoom.Items) != 1 || observation.CurrentRoom.Items[0].Type != game.ItemMedGel ||
+	if len(observation.CurrentRoom.Items) != 1 || observation.CurrentRoom.Items[0].Type != game.ItemBandage ||
 		len(observation.CurrentRoom.Intruders) != 1 || observation.CurrentRoom.Noise != 2 {
 		t.Fatalf("current room = %+v", observation.CurrentRoom)
 	}
@@ -135,10 +141,13 @@ func TestBuildObservationViewerAndActions(t *testing.T) {
 		"wait",
 		"move_east",
 		"move_west",
-		"pickup:med_gel",
+		"pickup:bandage",
 		"drop_item:charge",
+		"drop_item:clapper",
 		"use_item:charge:north",
-		"use_item:clapper:east",
+		"use_item:charge:west",
+		"use_item:clapper:east:1",
+		"use_item:clapper:east:2",
 		"attack:intruder:intruder-1",
 	} {
 		found := false
@@ -203,5 +212,91 @@ func TestObservationJSONShape(t *testing.T) {
 	}
 	if strings.Contains(text, `"results"`) {
 		t.Error("active observation JSON contains results")
+	}
+}
+
+func TestBuildObservationExposesItemDetailsWallStateAndArmedCharges(t *testing.T) {
+	snapshot := apiFixture()
+	pos := snapshot.Viewer.Player.Position
+	snapshot.Viewer.Player.Inventory = []game.Item{
+		{Type: game.ItemBandage, Power: 17},
+		{Type: game.ItemKeycard, Uses: 0},
+		{Type: game.ItemAmmo38, Count: 5},
+		{Type: game.ItemRevolver, Loaded: 2},
+		{Type: game.ItemGrenade, Power: 28},
+	}
+	snapshot.World.Rooms[pos].Items = []game.Item{
+		{Type: game.ItemKeycard, Uses: 3},
+		{Type: game.ItemClapper},
+	}
+	snapshot.World.Rooms[pos].NWall = game.Wall{Type: game.WallDoor, Open: true, Broken: true}
+	snapshot.World.Rooms[pos].SWall = game.Wall{Type: game.WallDoor}
+	snapshot.World.Rooms[pos].WWall = game.Wall{Type: game.WallDoor, Open: true}
+	snapshot.ArmedCharges = []match.ArmedCharge{{
+		Position:      pos,
+		Direction:     "west",
+		Damage:        23,
+		ExplodesRound: 3,
+		OwnerSeat:     1,
+	}}
+	observation := Build(snapshot)
+	inventory := map[string]ItemView{}
+	for _, item := range observation.Viewer.Inventory {
+		inventory[item.Type] = item
+	}
+	if item := inventory[game.ItemBandage]; item.Power != 17 || !strings.Contains(item.Description, "heals 17 health") {
+		t.Fatalf("bandage view = %+v", item)
+	}
+	keycard := inventory[game.ItemKeycard]
+	if keycard.Uses == nil || *keycard.Uses != 0 || !strings.Contains(keycard.Description, "unusable") {
+		t.Fatalf("depleted keycard view = %+v", keycard)
+	}
+	if item := inventory[game.ItemAmmo38]; item.Count != 5 || !strings.Contains(item.Description, "x5") {
+		t.Fatalf("ammo view = %+v", item)
+	}
+	revolver := inventory[game.ItemRevolver]
+	if revolver.Loaded != 2 || revolver.Capacity != 6 || !strings.Contains(revolver.Description, "loaded 2/6") {
+		t.Fatalf("revolver view = %+v", revolver)
+	}
+	if item := inventory[game.ItemGrenade]; item.Power != 28 || !strings.Contains(item.Description, "deals 28 damage") {
+		t.Fatalf("grenade view = %+v", item)
+	}
+	roomItems := map[string]ItemView{}
+	for _, item := range observation.CurrentRoom.Items {
+		roomItems[item.Type] = item
+	}
+	if item := roomItems[game.ItemKeycard]; item.Uses == nil || *item.Uses != 3 {
+		t.Fatalf("room keycard view = %+v", item)
+	}
+	if item := roomItems[game.ItemClapper]; !strings.Contains(item.Description, "2 rooms") {
+		t.Fatalf("room clapper view = %+v", item)
+	}
+
+	walls := observation.CurrentRoom.Walls
+	if !walls.North.Passable || !walls.North.Door || !walls.North.Open || !walls.North.Broken {
+		t.Fatalf("broken/open door view = %+v", walls.North)
+	}
+	if walls.South.Passable || !walls.South.Door || walls.South.Open || walls.South.Broken {
+		t.Fatalf("closed door view = %+v", walls.South)
+	}
+	if !walls.West.Passable || !walls.West.Door || !walls.West.Open || walls.West.Broken {
+		t.Fatalf("open door view = %+v", walls.West)
+	}
+	if len(observation.ArmedCharges) != 1 {
+		t.Fatalf("armed charges = %+v", observation.ArmedCharges)
+	}
+	charge := observation.ArmedCharges[0]
+	if charge.Position.Coordinate != "C3" || charge.Direction != "west" || charge.Damage != 23 || charge.ExplodesRound != 3 || charge.OwnerSeat != 1 {
+		t.Fatalf("armed charge view = %+v", charge)
+	}
+	payload, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, field := range []string{`"description":"`, `"uses":0`, `"open":true`, `"broken":true`, `"armed_charges":[`} {
+		if !strings.Contains(text, field) {
+			t.Errorf("observation JSON missing %s", field)
+		}
 	}
 }

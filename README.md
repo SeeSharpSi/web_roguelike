@@ -20,9 +20,19 @@ Players act in simultaneous lock-in rounds. During an active game, each living p
 
 Players join in the lobby, move together on one shared map, and track items in an inventory capped at 6 items. Rooms hold at most 6 items. On start, placeholder roles are assigned: eliminate a target seat, kill an intruder, chart at least 20 rooms as a crew, recover a keycard and stay alive, or survive. Single-player games exclude the targeted kill-player role. Direct attacks target intruders only; players cannot directly target other players. The kill-player placeholder objective completes if the target is eliminated by intruders or the environment, not through direct PvP. Future area-of-effect items are the only allowed exception and must not be target-specific.
 
-Placeholder items spawn at most one per room from `med_gel`, `charge`, `keycard`, and `clapper`, and drops obey the 6-item room cap. Effects are placeholder rules: `med_gel` restores 25 health up to 100, `charge` destroys a destructible wall in the chosen direction, `clapper` throws noise into an adjacent passable room, and `keycard` is a passive objective token. If any player has the keycard objective and no keycard exists on the map, a reachable keycard is added away from the start room. Direct attacks may only target intruders; future area-of-effect items would be the only exception and must not be target-specific.
+Doors start closed unless open or broken; closed doors block movement and throws. A key card toggles an unbroken adjacent door, and a broken door stays permanently open and cannot be closed. Destructible walls can be cleared by a charge; indestructible walls and empty passages cannot hold a charge.
 
-Placeholder intruders spawn in rooms farthest from the start. After crew actions resolve, an intruder attacks a living player in its room if present; otherwise it moves toward the highest-noise room, or toward the nearest living player when no noise remains. Noise decays by one each round; moving, attacking, blasting a wall with a charge, and throwing a clapper add noise. Only charted rooms show intruders and noise values in snapshots and on the chart.
+Items spawn at most one per room using weighted outcomes: empty rooms are most common, `bandage` and `.38 special` ammo are more likely, and `charge`, `clapper`, `keycard`, `grenade`, and the unloaded `.38 revolver` are less common. Drops obey the 6-item room cap, and per-instance item state (heal/damage roll, ammo count, key-card uses, loaded rounds) survives pickup, drop, and snapshots.
+- `bandage`: heals 15-20 health (rolled per item) up to 100; can heal the user or a living teammate in the same room.
+- `charge`: placed on a closed unbroken door or destructible wall; it explodes after the next round's movement, dealing 15-30 damage to every player and intruder in the room on the placed side and breaking the barrier. The placer can move away first.
+- `clapper`: thrown 1 or 2 rooms in a straight line through empty passages and open/broken doors; it adds 5 noise to the destination room. Walls and closed doors block throws.
+- `.38 special` ammo: spawns in stacks of 4-7 and reloads a `.38 revolver` (capacity 6). One reload action can load any chosen number from 1 up to the ammo stack or free capacity; the remaining stack stays in inventory. The revolver is a placeholder weapon that spawns unloaded and does not fire yet.
+- `keycard`: spawns with 2-5 uses, opens or closes an unbroken adjacent door, and decrements one use per toggle. A 0-use key card is unusable. Pickup still sets the keycard objective token and dropping the last keycard clears it. If any player has the keycard objective and no keycard exists on the map, a reachable keycard with rolled uses is added away from the start room.
+- `grenade`: thrown 1 or 2 rooms like a clapper; deals 25-30 damage to every player and intruder in the target room and adds 8 noise there. Walls and closed doors block throws.
+
+Direct attacks may only target intruders; area-of-effect attacks (charges and grenades) are not target-specific, and bandage healing may target a living same-room teammate. Armed charges are exposed in snapshots and JSON observations with their position, side, damage, and explosion round.
+
+Placeholder intruders spawn in rooms farthest from the start. After crew actions resolve, an intruder attacks a living player in its room if present; otherwise it moves toward the highest-noise room, or toward the nearest living player when no noise remains. Noise decays by one each round; moving, attacking, charge explosions, clappers, and grenades add noise. Only charted rooms show intruders and noise values in snapshots and on the chart.
 
 ## Routes
 
@@ -36,7 +46,7 @@ Placeholder intruders spawn in rooms farthest from the start. After crew actions
 - `GET /rooms/{code}/state`: Current room fragment.
 - `GET /rooms/{code}/events`: Authorized SSE stream of room changes.
 - `POST /rooms/{code}/start`: The host starts the game and assigns roles and objectives.
-- `POST /rooms/{code}/actions`: Lock one action for the current player. Form fields are `action` (`move`, `wait`, `pickup`, `drop_item`, `use_item`, or `attack`; blank defaults to `move`), `direction` (`north`, `south`, `east`, or `west`), `item` (`med_gel`, `charge`, `keycard`, or `clapper`), `target_kind` (`intruder` only for direct attacks; `player` is reserved and rejected), and `target_id`.
+- `POST /rooms/{code}/actions`: Lock one action for the current player. Form fields are `action` (`move`, `wait`, `pickup`, `drop_item`, `use_item`, `reload`, or `attack`; blank defaults to `move`), `direction` (`north`, `south`, `east`, or `west`), `item` (`bandage`, `charge`, `clapper`, `ammo_38`, `keycard`, `grenade`, or `revolver_38`), `weapon` (`revolver_38` for reload), `distance` (`1` or `2` for clapper/grenade throws), `count` (rounds loaded for reload), `target_kind` (`intruder` for attacks; `player` is allowed only for bandage healing and rejected for attacks), and `target_id`.
 - `POST /rooms/{code}/resolve`: Host-only; fills missing living actions with `wait` and resolves the round. This is the host's AFK escape.
 - `POST /rooms/{code}/finish`: The host finishes the game.
 - `POST /rooms/{code}/leave`: Abandon the current player.
@@ -44,13 +54,13 @@ Placeholder intruders spawn in rooms farthest from the start. After crew actions
 
 ### JSON API
 
-The same backend also exposes viewer-specific JSON endpoints authenticated with the session cookie. They return the complete observation needed by clients or AI players, including `room`, `viewer`, `crew`, `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` with stable action IDs and request fields, `host_actions`, and revealed `results` only after `Finished`. Hidden roles and progress for other players are never exposed before `Finished`.
+The same backend also exposes viewer-specific JSON endpoints authenticated with the session cookie. They return the complete observation needed by clients or AI players, including `room`, `viewer`, `crew`, `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` with stable action IDs and request fields, `host_actions`, `armed_charges`, and revealed `results` only after `Finished`. Inventory and room item views include `name`, a rules/effect `description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity` fields; walls include `passable`, `door`, `destructible`, `open`, and `broken`. Hidden roles and progress for other players are never exposed before `Finished`.
 
 - `POST /api/rooms` body `{"username":"..."}` -> `201` observation + session cookie.
 - `POST /api/rooms/join` body `{"code":"...","username":"..."}` -> `200` observation + session cookie.
 - `GET /api/rooms/{code}/observation` -> `200` observation.
 - `POST /api/rooms/{code}/start` -> `200` observation (host).
-- `POST /api/rooms/{code}/actions` body `{"action_id":"..."}` or explicit action fields (`action`, `direction`, `item`, `target_kind`, `target_id`) -> `200` observation.
+- `POST /api/rooms/{code}/actions` body `{"action_id":"..."}` or explicit action fields (`action`, `direction`, `item`, `weapon`, `distance`, `count`, `target_kind`, `target_id`) -> `200` observation.
 - `POST /api/rooms/{code}/resolve` -> `200` observation (host AFK escape).
 - `POST /api/rooms/{code}/finish` -> `200` observation (host).
 - `POST /api/rooms/{code}/leave` -> `200` `{"left":true}`.
@@ -69,7 +79,7 @@ go run ./cmd/devserver -address=http://127.0.0.1 -port=19779 -seed=1
 
 ## Interface
 
-The tactical interface follows the `web_roguelike` Paper mockup, with white normal walls, blue doors, purple hidden doors, and red destructible walls. Chart columns use letters, and row numbers run from top to bottom. Crew positions, exploration progress, and player vitals update from the shared match state. The object dock lists items in the current room. The active interface also shows the current round and locked-in count, move/wait and pickup/use/drop/attack controls, inventory, visible-intruder threat panel, event log, results panel, and intruder and noise map markers.
+The tactical interface follows the `web_roguelike` Paper mockup, with white normal walls, blue doors, purple hidden doors, and red destructible walls. Chart columns use letters, and row numbers run from top to bottom. Crew positions, exploration progress, and player vitals update from the shared match state. The object dock lists items in the current room. The active interface also shows the current round and locked-in count, move/wait and pickup/use/drop/reload/attack controls (including throw distance, teammate bandage targeting, and reload round count), item effects and stack/use state, visible-intruder threat panel, event log, results panel, and intruder and noise map markers.
 
 Desktop layouts fill the available viewport height, with the object dock at the bottom. The chart, text, and controls grow together on larger displays. Smaller screens stack the panels and allow scrolling.
 

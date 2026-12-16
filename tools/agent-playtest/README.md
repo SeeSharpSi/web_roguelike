@@ -101,7 +101,7 @@ used by the HTML UI:
 - `POST /api/rooms/join` body `{"code":"...","username":"..."}` -> `200` Observation + session cookie
 - `GET /api/rooms/{code}/observation` -> `200` Observation
 - `POST /api/rooms/{code}/start` -> `200` Observation (host)
-- `POST /api/rooms/{code}/actions` body `{"action_id":"..."}` or explicit action fields (`action`, `direction`, `item`, `target_kind`, `target_id`) -> `200` Observation
+- `POST /api/rooms/{code}/actions` body `{"action_id":"..."}` or explicit action fields (`action`, `direction`, `item`, `weapon`, `distance`, `count`, `target_kind`, `target_id`) -> `200` Observation
 - `POST /api/rooms/{code}/resolve` -> `200` Observation (host AFK escape)
 - `POST /api/rooms/{code}/finish` -> `200` Observation (host)
 - `POST /api/rooms/{code}/leave` -> `200` `{"left":true}`
@@ -109,9 +109,15 @@ used by the HTML UI:
 Errors are JSON: `{"error":{"code":"...","message":"..."}}` with the same HTTP
 statuses as the HTML routes. Observation includes `room`, `viewer`, `crew`,
 `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` (with IDs
-and request fields), `host_actions`, and `results` only after `Finished`.
-Other players' hidden roles/keycard state/objective progress are not exposed
-before `Finished`.
+and request fields), `host_actions`, `armed_charges`, and `results` only after
+`Finished`. Inventory and room item views carry `name`, a rules/effect
+`description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity`
+fields. Walls carry `passable`, `door`, `destructible`, `open`, and `broken`;
+closed doors block movement and throws. Prompts render item descriptions/counts
+and door state so agents can discover bandage healing/targets, bandage and
+grenade damage rolls, key-card uses, ammo stacks, reload counts, and delayed
+charge explosions. Other players' hidden roles/keycard state/objective progress
+are not exposed before `Finished`.
 
 Adding a new game mechanic should update `match.LegalActions`/`match.HostActions`
 and the `gameapi.Observation` DTO; API clients then discover the new action IDs

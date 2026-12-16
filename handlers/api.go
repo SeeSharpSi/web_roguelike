@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"seesharpsi/web_roguelike/game"
 	"seesharpsi/web_roguelike/gameapi"
 	"seesharpsi/web_roguelike/match"
 	"seesharpsi/web_roguelike/session"
@@ -37,6 +38,9 @@ type apiActionRequest struct {
 	Action     string `json:"action"`
 	Direction  string `json:"direction"`
 	Item       string `json:"item"`
+	Weapon     string `json:"weapon"`
+	Distance   int    `json:"distance"`
+	Count      int    `json:"count"`
 	TargetKind string `json:"target_kind"`
 	TargetID   string `json:"target_id"`
 }
@@ -155,7 +159,10 @@ func (h *Handler) APIAction(w http.ResponseWriter, r *http.Request) {
 		action = match.Action{
 			Kind:       match.ActionKind(kind),
 			Direction:  strings.ToLower(strings.TrimSpace(request.Direction)),
-			Item:       strings.TrimSpace(request.Item),
+			Item:       game.ItemType(strings.TrimSpace(request.Item)),
+			Weapon:     game.ItemType(strings.TrimSpace(request.Weapon)),
+			Distance:   request.Distance,
+			Count:      request.Count,
 			TargetKind: match.TargetKind(strings.ToLower(strings.TrimSpace(request.TargetKind))),
 			TargetID:   strings.TrimSpace(request.TargetID),
 		}

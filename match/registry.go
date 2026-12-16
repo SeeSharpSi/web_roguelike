@@ -67,6 +67,7 @@ type Snapshot struct {
 	Log          []string
 	Noise        map[game.Pos]int
 	Intruders    []game.Enemy
+	ArmedCharges []ArmedCharge
 	EndReason    string
 }
 
@@ -97,6 +98,7 @@ type match struct {
 	noise          map[game.Pos]int
 	log            []string
 	intruders      []game.Enemy
+	armedCharges   []ArmedCharge
 	endReason      string
 }
 
@@ -415,6 +417,11 @@ func (room *match) snapshotLocked(viewer *participant) Snapshot {
 		logCopy = make([]string, len(room.log))
 		copy(logCopy, room.log)
 	}
+	var armedCharges []ArmedCharge
+	if room.armedCharges != nil {
+		armedCharges = make([]ArmedCharge, len(room.armedCharges))
+		copy(armedCharges, room.armedCharges)
+	}
 	return Snapshot{
 		Code:         room.code,
 		Status:       room.status,
@@ -429,6 +436,7 @@ func (room *match) snapshotLocked(viewer *participant) Snapshot {
 		Log:          logCopy,
 		Noise:        noise,
 		Intruders:    intruders,
+		ArmedCharges: armedCharges,
 		EndReason:    room.endReason,
 	}
 }

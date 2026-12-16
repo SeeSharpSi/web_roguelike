@@ -126,7 +126,7 @@ func TestNextStepTowardMissingRoomsNotTraversed(t *testing.T) {
 		t.Fatalf("missing neighbor target = %+v, %v; want from, false", next, ok)
 	}
 	m.Rooms[Pos{X: 1, Y: 0}] = openRoom()
-	m.Rooms[Pos{X: 0, Y: 0}].EWall = Wall{Type: WallHiddenDoor}
+	m.Rooms[Pos{X: 0, Y: 0}].EWall = Wall{Type: WallHiddenDoor, Open: true}
 	next, ok := NextStepToward(m, Pos{X: 0, Y: 0}, Pos{X: 1, Y: 0})
 	if !ok || next != (Pos{X: 1, Y: 0}) {
 		t.Fatalf("hidden door path = %+v, %v; want {1 0}, true", next, ok)

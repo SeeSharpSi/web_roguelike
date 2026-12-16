@@ -6,11 +6,14 @@ func TestGetPossibleMovesWallTypes(t *testing.T) {
 	tests := []struct {
 		name     string
 		wallType WallType
+		wall     Wall
 		want     MoveOption
 	}{
 		{name: "empty", wallType: WallEmpty, want: MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: false}},
-		{name: "door", wallType: WallDoor, want: MoveOption{Possible: true, ThroughDoor: true, ThroughHiddenDoor: false}},
-		{name: "hidden door", wallType: WallHiddenDoor, want: MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: true}},
+		{name: "closed door", wallType: WallDoor, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
+		{name: "open door", wallType: WallDoor, wall: Wall{Type: WallDoor, Open: true}, want: MoveOption{Possible: true, ThroughDoor: true, ThroughHiddenDoor: false}},
+		{name: "broken door", wallType: WallDoor, wall: Wall{Type: WallDoor, Broken: true}, want: MoveOption{Possible: true, ThroughDoor: true, ThroughHiddenDoor: false}},
+		{name: "hidden door", wallType: WallHiddenDoor, wall: Wall{Type: WallHiddenDoor, Open: true}, want: MoveOption{Possible: true, ThroughDoor: false, ThroughHiddenDoor: true}},
 		{name: "indestructible", wallType: WallIndestructible, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
 		{name: "destructible", wallType: WallDestructible, want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
 		{name: "unknown", wallType: WallType("unknown"), want: MoveOption{Possible: false, ThroughDoor: false, ThroughHiddenDoor: false}},
@@ -19,8 +22,12 @@ func TestGetPossibleMovesWallTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			wall := tt.wall
+			if wall.Type == "" {
+				wall = Wall{Type: tt.wallType}
+			}
 			m := Map{Rooms: map[Pos]*Room{
-				{X: 1, Y: 1}: {NWall: Wall{Type: tt.wallType}},
+				{X: 1, Y: 1}: {NWall: wall},
 				{X: 1, Y: 2}: {},
 			}}
 			moves := m.GetPossibleMoves(Pos{X: 1, Y: 1})
@@ -34,10 +41,10 @@ func TestGetPossibleMovesWallTypes(t *testing.T) {
 func TestGetPossibleMovesDirectionMapping(t *testing.T) {
 	m := Map{Rooms: map[Pos]*Room{
 		{X: 2, Y: 3}: {
-			NWall: Wall{Type: WallDoor},
+			NWall: Wall{Type: WallDoor, Open: true},
 			SWall: Wall{Type: WallIndestructible},
 			EWall: Wall{Type: WallEmpty},
-			WWall: Wall{Type: WallHiddenDoor},
+			WWall: Wall{Type: WallHiddenDoor, Broken: true},
 		},
 		{X: 2, Y: 4}: {},
 		{X: 2, Y: 2}: {},

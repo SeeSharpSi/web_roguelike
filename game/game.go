@@ -50,6 +50,24 @@ const (
 type Wall struct {
 	Type   WallType
 	Health int
+	Open   bool
+	Broken bool
+}
+
+// Passable reports whether the wall currently allows movement and throws.
+func (w Wall) Passable() bool {
+	switch w.Type {
+	case WallEmpty:
+		return true
+	case WallDoor, WallHiddenDoor:
+		return w.Open || w.Broken
+	default:
+		return false
+	}
+}
+
+func (w Wall) IsDoor() bool {
+	return w.Type == WallDoor || w.Type == WallHiddenDoor
 }
 
 func (p *Player) Generate_player(rngs ...*rand.Rand) {
@@ -312,7 +330,7 @@ func (m *Map) Generate_map(rngs ...*rand.Rand) {
 	//   - Perimeter walls do not count toward limits.
 	limits := map[WallType]int{WallDoor: 2, WallHiddenDoor: 2, WallDestructible: 5}
 	counts := make(map[WallType]int)
-	passages := []WallType{WallEmpty, WallDoor}
+	passages := []WallType{WallEmpty}
 	wallTypes := []WallType{WallEmpty, WallDoor, WallHiddenDoor, WallIndestructible, WallDestructible}
 	interiorEdgeCount := (m.Width-1)*m.Length + m.Width*(m.Length-1)
 	specialWallBudget := limits[WallDoor] + limits[WallHiddenDoor] + limits[WallDestructible]

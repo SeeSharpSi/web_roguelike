@@ -25,6 +25,7 @@ type Observation struct {
 	VisibleNoise     []NoiseView       `json:"visible_noise"`
 	LegalActions     []LegalActionView `json:"legal_actions"`
 	HostActions      []HostActionView  `json:"host_actions"`
+	ArmedCharges     []ArmedChargeView `json:"armed_charges"`
 	Results          []ResultView      `json:"results,omitempty"`
 }
 
@@ -50,8 +51,14 @@ type PositionView struct {
 }
 
 type ItemView struct {
-	Type string `json:"type"`
-	Name string `json:"name"`
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Count       int    `json:"count,omitempty"`
+	Uses        *int   `json:"uses,omitempty"`
+	Power       int    `json:"power,omitempty"`
+	Loaded      int    `json:"loaded,omitempty"`
+	Capacity    int    `json:"capacity,omitempty"`
 }
 
 type RoleView struct {
@@ -97,6 +104,8 @@ type WallView struct {
 	Passable     bool   `json:"passable"`
 	Door         bool   `json:"door"`
 	Destructible bool   `json:"destructible"`
+	Open         bool   `json:"open"`
+	Broken       bool   `json:"broken"`
 }
 
 type WallsView struct {
@@ -131,8 +140,19 @@ type ActionRequest struct {
 	Action     string `json:"action,omitempty"`
 	Direction  string `json:"direction,omitempty"`
 	Item       string `json:"item,omitempty"`
+	Weapon     string `json:"weapon,omitempty"`
+	Distance   int    `json:"distance,omitempty"`
+	Count      int    `json:"count,omitempty"`
 	TargetKind string `json:"target_kind,omitempty"`
 	TargetID   string `json:"target_id,omitempty"`
+}
+
+type ArmedChargeView struct {
+	Position      PositionView `json:"position"`
+	Direction     string       `json:"direction"`
+	Damage        int          `json:"damage"`
+	ExplodesRound int          `json:"explodes_round"`
+	OwnerSeat     int          `json:"owner_seat,omitempty"`
 }
 
 type LegalActionView struct {
@@ -186,7 +206,7 @@ func Build(snapshot match.Snapshot) Observation {
 	viewer := snapshot.Viewer
 	inventory := make([]ItemView, 0, len(viewer.Player.Inventory))
 	for _, item := range viewer.Player.Inventory {
-		inventory = append(inventory, itemView(item.Type))
+		inventory = append(inventory, itemView(item))
 	}
 
 	observer := Observation{
@@ -293,7 +313,7 @@ func Build(snapshot match.Snapshot) Observation {
 			West:  wallView(currentRoom.WWall),
 		}
 		for _, item := range currentRoom.Items {
-			roomView.Items = append(roomView.Items, itemView(item.Type))
+			roomView.Items = append(roomView.Items, itemView(item))
 		}
 		for _, intruder := range intruders {
 			if intruder.Position.X == currentPos.X && intruder.Position.Y == currentPos.Y {
@@ -302,6 +322,17 @@ func Build(snapshot match.Snapshot) Observation {
 		}
 	}
 	observer.CurrentRoom = roomView
+
+	observer.ArmedCharges = make([]ArmedChargeView, 0, len(snapshot.ArmedCharges))
+	for _, charge := range snapshot.ArmedCharges {
+		observer.ArmedCharges = append(observer.ArmedCharges, ArmedChargeView{
+			Position:      positionView(charge.Position, snapshot.World.Length),
+			Direction:     charge.Direction,
+			Damage:        charge.Damage,
+			ExplodesRound: charge.ExplodesRound,
+			OwnerSeat:     charge.OwnerSeat,
+		})
+	}
 
 	if snapshot.Status == match.Finished {
 		observer.Results = make([]ResultView, 0, len(snapshot.Players))
@@ -344,39 +375,46 @@ func actionRequest(action match.Action) ActionRequest {
 		Action:     string(action.Kind),
 		Direction:  action.Direction,
 		Item:       string(action.Item),
+		Weapon:     string(action.Weapon),
+		Distance:   action.Distance,
+		Count:      action.Count,
 		TargetKind: string(action.TargetKind),
 		TargetID:   action.TargetID,
 	}
 }
 
 func wallView(wall game.Wall) WallView {
-	passable := wall.Type == game.WallEmpty || wall.Type == game.WallDoor || wall.Type == game.WallHiddenDoor
 	return WallView{
 		Type:         wall.Type,
 		Health:       wall.Health,
-		Passable:     passable,
-		Door:         wall.Type == game.WallDoor || wall.Type == game.WallHiddenDoor,
+		Passable:     wall.Passable(),
+		Door:         wall.IsDoor(),
 		Destructible: wall.Type == game.WallDestructible,
+		Open:         wall.Open,
+		Broken:       wall.Broken,
 	}
 }
 
-func itemView(itemType game.ItemType) ItemView {
-	return ItemView{Type: string(itemType), Name: itemName(itemType)}
-}
-
-func itemName(itemType game.ItemType) string {
-	switch itemType {
-	case game.ItemMedGel:
-		return "med gel"
-	case game.ItemCharge:
-		return "charge"
+func itemView(item game.Item) ItemView {
+	view := ItemView{
+		Type:        string(item.Type),
+		Name:        game.ItemName(item.Type),
+		Description: game.ItemDescription(item),
+		Power:       item.Power,
+	}
+	switch item.Type {
+	case game.ItemAmmo38:
+		view.Count = item.EffectiveCount()
 	case game.ItemKeycard:
-		return "keycard"
-	case game.ItemClapper:
-		return "clapper"
-	default:
-		return string(itemType)
+		uses := item.Uses
+		view.Uses = &uses
+	case game.ItemRevolver:
+		view.Loaded = item.Loaded
+		view.Capacity = game.WeaponCapacity(item.Type)
+	case game.ItemBandage, game.ItemCharge, game.ItemGrenade:
+		view.Power = item.EffectivePower()
 	}
+	return view
 }
 
 func positionView(pos game.Pos, mapLength int) PositionView {

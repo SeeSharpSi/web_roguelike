@@ -180,6 +180,7 @@ func (r *Registry) Start(code, sessionID string) (Snapshot, error) {
 	room.log = nil
 	room.endReason = ""
 	room.intruders = nil
+	room.armedCharges = nil
 	room.spawnIntrudersLocked(ordered)
 	room.ensureKeycardLocked()
 	room.appendLogLocked("Game started.")

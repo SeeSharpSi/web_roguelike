@@ -67,10 +67,10 @@ function makeObservation(overrides: Partial<Observation> = {}): Observation {
     current_room: {
       position: { x: 0, y: 0, coordinate: "A13" },
       walls: {
-        north: { type: "indestructible", passable: false, door: false, destructible: false },
-        south: { type: "indestructible", passable: false, door: false, destructible: false },
-        east: { type: "empty", passable: true, door: false, destructible: false },
-        west: { type: "indestructible", passable: false, door: false, destructible: false },
+        north: { type: "indestructible", passable: false, door: false, destructible: false, open: false, broken: false },
+        south: { type: "indestructible", passable: false, door: false, destructible: false, open: false, broken: false },
+        east: { type: "empty", passable: true, door: false, destructible: false, open: false, broken: false },
+        west: { type: "indestructible", passable: false, door: false, destructible: false, open: false, broken: false },
       },
       items: [],
       noise: 0,
@@ -80,6 +80,7 @@ function makeObservation(overrides: Partial<Observation> = {}): Observation {
     visible_noise: [],
     legal_actions: [waitAction],
     host_actions: [{ id: "resolve", label: "Resolve waiting crew" }],
+    armed_charges: [],
   };
   return { ...base, ...overrides };
 }
@@ -97,6 +98,70 @@ describe("llm JSON extraction", () => {
 
   test("rejects responses without a JSON object", () => {
     expect(() => extractJsonObject("wait please")).toThrow();
+  });
+});
+
+describe("item and wall prompt formatting", () => {
+  test("includes item descriptions, door state, reload counts, and armed charges", () => {
+    const base = makeObservation();
+    const observation: Observation = {
+      ...base,
+      viewer: {
+        ...base.viewer,
+        inventory: [
+          {
+            type: "bandage",
+            name: "Bandage",
+            description: "Bandage: heals 17 health; can heal a living teammate in the same room.",
+            power: 17,
+          },
+          {
+            type: "keycard",
+            name: "Key card",
+            description: "Key card: opens or closes an unbroken adjacent door (2 uses remaining).",
+            uses: 2,
+          },
+          {
+            type: "revolver_38",
+            name: ".38 revolver",
+            description: ".38 revolver (loaded 2/6): uses .38 special ammunition.",
+            loaded: 2,
+            capacity: 6,
+          },
+        ],
+      },
+      current_room: {
+        ...base.current_room,
+        walls: {
+          ...base.current_room.walls,
+          west: {
+            type: "door",
+            passable: false,
+            door: true,
+            destructible: false,
+            open: false,
+            broken: false,
+          },
+        },
+      },
+      armed_charges: [
+        {
+          position: { x: 0, y: 0, coordinate: "A13" },
+          direction: "east",
+          damage: 23,
+          explodes_round: 2,
+          owner_seat: 1,
+        },
+      ],
+    };
+    const messages = buildTurnMessages(observation, []);
+    expect(messages[1].content).toContain("Bandage: heals 17 health");
+    expect(messages[1].content).toContain("power 17");
+    expect(messages[1].content).toContain("2 uses");
+    expect(messages[1].content).toContain("loaded 2/6");
+    expect(messages[1].content).toContain("door closed [blocked]");
+    expect(messages[1].content).toContain("Armed charges");
+    expect(messages[1].content).toContain("23 damage, explodes round 2");
   });
 });
 

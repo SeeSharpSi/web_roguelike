@@ -22,9 +22,16 @@ type hudItem struct {
 	Glyph          string
 	Class          string
 	Description    string
+	StackLabel     string
 	CanUse         bool
 	NeedsDirection bool
-	Passive        bool
+	NeedsDistance  bool
+	Unusable       bool
+}
+
+type hudHealTarget struct {
+	ID    string
+	Label string
 }
 
 type hudAttackTarget struct {
@@ -108,9 +115,21 @@ func wallDescription(wall game.Wall) string {
 	case game.WallEmpty:
 		return "Open passage"
 	case game.WallDoor:
-		return "Door"
+		if wall.Broken {
+			return "Broken door"
+		}
+		if wall.Open {
+			return "Open door"
+		}
+		return "Closed door"
 	case game.WallHiddenDoor:
-		return "Hidden door"
+		if wall.Broken {
+			return "Broken hidden door"
+		}
+		if wall.Open {
+			return "Open hidden door"
+		}
+		return "Closed hidden door"
 	case game.WallIndestructible:
 		return "Standard wall"
 	case game.WallDestructible:
@@ -382,7 +401,7 @@ func roomItems(snapshot match.Snapshot) []hudItem {
 		if len(items) == 6 {
 			break
 		}
-		view, ok := describeItem(item.Type)
+		view, ok := describeItem(item)
 		if ok {
 			items = append(items, view)
 		}
@@ -394,7 +413,7 @@ func inventoryItems(snapshot match.Snapshot) []hudItem {
 	inventory := snapshot.Viewer.Player.Inventory
 	items := make([]hudItem, 0, len(inventory))
 	for _, item := range inventory {
-		view, ok := describeItem(item.Type)
+		view, ok := describeItem(item)
 		if ok {
 			items = append(items, view)
 		}
@@ -402,50 +421,117 @@ func inventoryItems(snapshot match.Snapshot) []hudItem {
 	return items
 }
 
+func bandageTargets(snapshot match.Snapshot) []hudHealTarget {
+	position := snapshot.Viewer.Player.Position
+	targets := make([]hudHealTarget, 0)
+	for _, participant := range snapshot.Players {
+		if participant.ID == snapshot.Viewer.ID || !participant.Player.Alive || participant.Player.Position != position {
+			continue
+		}
+		number := participant.Seat
+		if number <= 0 {
+			number = playerNumber(snapshot, participant.ID)
+		}
+		targets = append(targets, hudHealTarget{
+			ID:    participant.ID,
+			Label: fmt.Sprintf("P%d %s", number, participant.Player.Name),
+		})
+	}
+	return targets
+}
+
+func reloadMaxForInventory(inventory []game.Item) int {
+	ammoCount := 0
+	for _, item := range inventory {
+		if item.Type == game.ItemAmmo38 {
+			if count := item.EffectiveCount(); count > 0 {
+				ammoCount = count
+			}
+			break
+		}
+	}
+	if ammoCount == 0 {
+		return 0
+	}
+	for _, item := range inventory {
+		if item.Type != game.ItemRevolver {
+			continue
+		}
+		loaded := item.Loaded
+		if loaded < 0 {
+			loaded = 0
+		}
+		capacity := game.WeaponCapacity(item.Type)
+		if loaded >= capacity {
+			continue
+		}
+		free := capacity - loaded
+		if ammoCount < free {
+			return ammoCount
+		}
+		return free
+	}
+	return 0
+}
+
 func pickupDisabled(snapshot match.Snapshot) bool {
 	return !viewerCanAct(snapshot) || len(snapshot.Viewer.Player.Inventory) >= game.MaxInventory
 }
 
-func describeItem(itemType game.ItemType) (hudItem, bool) {
-	switch itemType {
+func describeItem(item game.Item) (hudItem, bool) {
+	view := hudItem{
+		Type:        string(item.Type),
+		Name:        game.ItemName(item.Type),
+		Description: game.ItemDescription(item),
+		StackLabel:  "×1",
+	}
+	switch item.Type {
 	case game.ItemKeycard:
-		return hudItem{
-			Type:        string(game.ItemKeycard),
-			Name:        "Keycard",
-			Glyph:       "K",
-			Class:       "keycard",
-			Description: "An access card recovered from this room.",
-			Passive:     true,
-		}, true
-	case game.ItemMedGel:
-		return hudItem{
-			Type:        string(game.ItemMedGel),
-			Name:        "Med gel",
-			Glyph:       "+",
-			Class:       "med-gel",
-			Description: "Medical supplies discovered in the current room.",
-			CanUse:      true,
-		}, true
+		view.Glyph = "K"
+		view.Class = "keycard"
+		view.StackLabel = fmt.Sprintf("%d uses", item.Uses)
+		if item.Uses > 0 {
+			view.CanUse = true
+			view.NeedsDirection = true
+		} else {
+			view.Unusable = true
+		}
+		return view, true
+	case game.ItemBandage:
+		view.Glyph = "+"
+		view.Class = "med-gel"
+		view.CanUse = true
+		return view, true
 	case game.ItemCharge:
-		return hudItem{
-			Type:           string(game.ItemCharge),
-			Name:           "Charge",
-			Glyph:          "II",
-			Class:          "charge",
-			Description:    "A compact explosive charge.",
-			CanUse:         true,
-			NeedsDirection: true,
-		}, true
+		view.Glyph = "II"
+		view.Class = "charge"
+		view.CanUse = true
+		view.NeedsDirection = true
+		return view, true
 	case game.ItemClapper:
-		return hudItem{
-			Type:           string(game.ItemClapper),
-			Name:           "Clapper",
-			Glyph:          "O",
-			Class:          "clapper",
-			Description:    "An acoustic decoy recovered from this room.",
-			CanUse:         true,
-			NeedsDirection: true,
-		}, true
+		view.Glyph = "O"
+		view.Class = "clapper"
+		view.CanUse = true
+		view.NeedsDirection = true
+		view.NeedsDistance = true
+		return view, true
+	case game.ItemGrenade:
+		view.Glyph = "*"
+		view.Class = "grenade"
+		view.CanUse = true
+		view.NeedsDirection = true
+		view.NeedsDistance = true
+		return view, true
+	case game.ItemAmmo38:
+		view.Glyph = "A"
+		view.Class = "ammo38"
+		view.StackLabel = fmt.Sprintf("×%d", item.EffectiveCount())
+		return view, true
+	case game.ItemRevolver:
+		view.Glyph = "R"
+		view.Class = "revolver"
+		view.StackLabel = fmt.Sprintf("%d/%d", item.Loaded, game.WeaponCapacity(item.Type))
+		return view, true
 	default:
 		return hudItem{}, false
 	}

@@ -116,3 +116,112 @@ func TestDamageWallBoundaryWithoutNeighbor(t *testing.T) {
 		t.Fatalf("boundary wall not cleared: %+v", m.Rooms[Pos{X: 0, Y: 0}].EWall)
 	}
 }
+
+func TestToggleDoorAndBreakBarrier(t *testing.T) {
+	m := fixtureMap(2, 1)
+	setFixtureWall(&m, mapEdge{x: 1, y: 0}, WallDoor)
+	open, toggled := m.ToggleDoor(Pos{X: 0, Y: 0}, "east")
+	if !toggled || !open {
+		t.Fatalf("ToggleDoor closed->open = (%v,%v), want (true,true)", open, toggled)
+	}
+	if wall, _ := m.WallAt(Pos{X: 1, Y: 0}, "west"); !wall.Open || wall.Broken {
+		t.Fatalf("mirrored opened door = %+v", wall)
+	}
+	open, toggled = m.ToggleDoor(Pos{X: 1, Y: 0}, "west")
+	if !toggled || open {
+		t.Fatalf("ToggleDoor open->closed = (%v,%v), want (false,true)", open, toggled)
+	}
+	if !m.BreakBarrier(Pos{X: 0, Y: 0}, "east") {
+		t.Fatal("BreakBarrier rejected closed door")
+	}
+	wall, _ := m.WallAt(Pos{X: 0, Y: 0}, "east")
+	if wall.Type != WallDoor || !wall.Open || !wall.Broken {
+		t.Fatalf("broken door = %+v, want open broken door", wall)
+	}
+	if mirror, _ := m.WallAt(Pos{X: 1, Y: 0}, "west"); mirror != wall {
+		t.Fatalf("broken door mirror = %+v, want %+v", mirror, wall)
+	}
+	if _, toggled := m.ToggleDoor(Pos{X: 0, Y: 0}, "east"); toggled {
+		t.Fatal("broken door toggled")
+	}
+	if m.BreakBarrier(Pos{X: 0, Y: 0}, "east") {
+		t.Fatal("BreakBarrier accepted already broken door")
+	}
+
+	h := fixtureMap(2, 1)
+	setFixtureWall(&h, mapEdge{x: 1, y: 0}, WallDestructible)
+	if !h.BreakBarrier(Pos{X: 0, Y: 0}, "east") {
+		t.Fatal("BreakBarrier rejected destructible wall")
+	}
+	if wall, _ := h.WallAt(Pos{X: 0, Y: 0}, "east"); wall.Type != WallEmpty {
+		t.Fatalf("broken destructible wall = %+v, want empty", wall)
+	}
+	if h.BreakBarrier(Pos{X: 0, Y: 0}, "south") {
+		t.Fatal("BreakBarrier accepted indestructible wall")
+	}
+}
+
+func TestThrowDestinationChecksPassablePathAndDistance(t *testing.T) {
+	m := fixtureMap(3, 1)
+	setFixtureWall(&m, mapEdge{x: 1, y: 0}, WallEmpty)
+	setFixtureWall(&m, mapEdge{x: 2, y: 0}, WallEmpty)
+	start := Pos{X: 0, Y: 0}
+	if destination, ok := m.ThrowDestination(start, "east", 1); !ok || destination != (Pos{X: 1, Y: 0}) {
+		t.Fatalf("1-room throw = %+v, %v; want {1,0}, true", destination, ok)
+	}
+	if destination, ok := m.ThrowDestination(start, "east", 2); !ok || destination != (Pos{X: 2, Y: 0}) {
+		t.Fatalf("2-room throw = %+v, %v; want {2,0}, true", destination, ok)
+	}
+	for _, steps := range []int{0, 3, -1} {
+		if _, ok := m.ThrowDestination(start, "east", steps); ok {
+			t.Fatalf("ThrowDestination accepted steps %d", steps)
+		}
+	}
+	if _, ok := m.ThrowDestination(start, "south", 1); ok {
+		t.Fatal("ThrowDestination accepted missing room")
+	}
+	if _, ok := m.ThrowDestination(start, "up", 1); ok {
+		t.Fatal("ThrowDestination accepted invalid direction")
+	}
+
+	// Closed door blocks both legs; opening it allows a 2-room throw.
+	m = fixtureMap(3, 1)
+	setFixtureWall(&m, mapEdge{x: 2, y: 0}, WallEmpty)
+	setFixtureWall(&m, mapEdge{x: 1, y: 0}, WallDoor)
+	if _, ok := m.ThrowDestination(start, "east", 1); ok {
+		t.Fatal("throw passed closed door")
+	}
+	toggled, _ := m.ToggleDoor(start, "east")
+	if !toggled {
+		t.Fatal("door did not open")
+	}
+	if destination, ok := m.ThrowDestination(start, "east", 2); !ok || destination != (Pos{X: 2, Y: 0}) {
+		t.Fatalf("throw through open door = %+v, %v; want {2,0}, true", destination, ok)
+	}
+
+	// A closed door on the second edge blocks the 2-room throw.
+	m = fixtureMap(3, 1)
+	setFixtureWall(&m, mapEdge{x: 1, y: 0}, WallEmpty)
+	setFixtureWall(&m, mapEdge{x: 2, y: 0}, WallDoor)
+	if _, ok := m.ThrowDestination(start, "east", 1); !ok {
+		t.Fatal("first leg should remain passable")
+	}
+	if _, ok := m.ThrowDestination(start, "east", 2); ok {
+		t.Fatal("throw passed second-leg closed door")
+	}
+
+	// Break a closed door: it becomes passable but stays a door.
+	m = fixtureMap(3, 1)
+	setFixtureWall(&m, mapEdge{x: 2, y: 0}, WallEmpty)
+	setFixtureWall(&m, mapEdge{x: 1, y: 0}, WallHiddenDoor)
+	if !m.BreakBarrier(start, "east") {
+		t.Fatal("BreakBarrier rejected hidden door")
+	}
+	if destination, ok := m.ThrowDestination(start, "east", 1); !ok || destination != (Pos{X: 1, Y: 0}) {
+		t.Fatalf("throw through broken hidden door = %+v, %v", destination, ok)
+	}
+	wall, _ := m.WallAt(start, "east")
+	if wall.Type != WallHiddenDoor || !wall.Open || !wall.Broken {
+		t.Fatalf("broken hidden door = %+v", wall)
+	}
+}

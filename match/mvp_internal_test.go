@@ -453,13 +453,13 @@ func mvpValidationFixture(t *testing.T) (*Registry, *match, []*participant, []st
 	start.WWall = game.Wall{Type: game.WallIndestructible}
 	start.EWall = game.Wall{Type: game.WallDestructible, Health: 50}
 	world.Rooms[game.Pos{X: 1, Y: 0}].WWall = game.Wall{Type: game.WallDestructible, Health: 50}
-	start.Items = []game.Item{{Type: game.ItemMedGel}}
+	start.Items = []game.Item{{Type: game.ItemBandage}}
 	registry, room, participants, sessions := mvpActiveFixture(t, 3, world)
 	participants[0].player.Position = game.Pos{X: 0, Y: 0}
 	participants[1].player.Position = game.Pos{X: 0, Y: 0}
 	participants[2].player.Position = game.Pos{X: 1, Y: 0}
 	participants[0].player.Inventory = []game.Item{
-		{Type: game.ItemMedGel},
+		{Type: game.ItemBandage},
 		{Type: game.ItemCharge},
 		{Type: game.ItemClapper},
 		{Type: game.ItemKeycard},
@@ -487,7 +487,7 @@ func TestSubmitActionValidationErrors(t *testing.T) {
 			for i := range parts[0].player.Inventory {
 				parts[0].player.Inventory[i] = game.Item{Type: game.ItemClapper}
 			}
-		}, action: Action{Kind: ActionPickup, Item: game.ItemMedGel}, want: ErrInvalidAction},
+		}, action: Action{Kind: ActionPickup, Item: game.ItemBandage}, want: ErrInvalidAction},
 		{name: "drop empty item", action: Action{Kind: ActionDropItem}, want: ErrInvalidAction},
 		{name: "drop missing item", action: Action{Kind: ActionDropItem, Item: game.ItemType("absent")}, want: ErrInvalidAction},
 		{name: "use empty item", action: Action{Kind: ActionUseItem}, want: ErrInvalidAction},
@@ -586,10 +586,10 @@ func TestSubmitActionNormalizesActionFields(t *testing.T) {
 
 	registry, room, participants, sessions := mvpActiveFixture(t, 1, world)
 	participants[0].player.Position = game.Pos{X: 0, Y: 0}
-	room.world.Rooms[game.Pos{X: 0, Y: 0}].Items = []game.Item{{Type: game.ItemMedGel}}
+	room.world.Rooms[game.Pos{X: 0, Y: 0}].Items = []game.Item{{Type: game.ItemBandage}}
 	participants[0].player.Inventory = nil
-	snapshot = mvpSubmit(t, registry, sessions[0], Action{Kind: " PICKUP ", Item: " med_gel "})
-	if len(snapshot.Viewer.Player.Inventory) != 1 || snapshot.Viewer.Player.Inventory[0].Type != game.ItemMedGel {
+	snapshot = mvpSubmit(t, registry, sessions[0], Action{Kind: " PICKUP ", Item: " bandage "})
+	if len(snapshot.Viewer.Player.Inventory) != 1 || snapshot.Viewer.Player.Inventory[0].Type != game.ItemBandage {
 		t.Fatalf("normalized pickup inventory = %+v", snapshot.Viewer.Player.Inventory)
 	}
 }
@@ -598,13 +598,13 @@ func TestPickupDropKeycardAndContestedPickup(t *testing.T) {
 	world := mvpGridWorld(2, 1, game.Pos{X: 0, Y: 0})
 	registry, room, participants, sessions := mvpActiveFixture(t, 1, world)
 	startPos := game.Pos{X: 0, Y: 0}
-	room.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemKeycard}, {Type: game.ItemMedGel}}
+	room.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemKeycard}, {Type: game.ItemBandage}}
 	snapshot := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionPickup, Item: game.ItemKeycard})
 	viewer := snapshot.Viewer.Player
 	if !viewer.FoundKeycard || !viewer.HasItem(game.ItemKeycard) || len(viewer.Inventory) != 1 {
 		t.Fatalf("after keycard pickup: %+v", viewer)
 	}
-	if len(room.world.Rooms[startPos].Items) != 1 || room.world.Rooms[startPos].Items[0].Type != game.ItemMedGel {
+	if len(room.world.Rooms[startPos].Items) != 1 || room.world.Rooms[startPos].Items[0].Type != game.ItemBandage {
 		t.Fatalf("room items after pickup = %+v", room.world.Rooms[startPos].Items)
 	}
 	assertLogHasGenericItemEvent(t, snapshot.Log, "Seat 1 picked up an item.")
@@ -633,10 +633,10 @@ func TestPickupDropKeycardAndContestedPickup(t *testing.T) {
 	}
 
 	contestedRegistry, contestedRoom, contestedParts, contestedSessions := mvpActiveFixture(t, 2, world)
-	contestedRoom.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemMedGel}}
-	mvpSubmit(t, contestedRegistry, contestedSessions[0], Action{Kind: ActionPickup, Item: game.ItemMedGel})
-	after := mvpSubmit(t, contestedRegistry, contestedSessions[1], Action{Kind: ActionPickup, Item: game.ItemMedGel})
-	if !contestedParts[0].player.HasItem(game.ItemMedGel) || contestedParts[1].player.HasItem(game.ItemMedGel) {
+	contestedRoom.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemBandage}}
+	mvpSubmit(t, contestedRegistry, contestedSessions[0], Action{Kind: ActionPickup, Item: game.ItemBandage})
+	after := mvpSubmit(t, contestedRegistry, contestedSessions[1], Action{Kind: ActionPickup, Item: game.ItemBandage})
+	if !contestedParts[0].player.HasItem(game.ItemBandage) || contestedParts[1].player.HasItem(game.ItemBandage) {
 		t.Fatalf("contested pickup inventories: p1=%+v p2=%+v", contestedParts[0].player.Inventory, contestedParts[1].player.Inventory)
 	}
 	if len(contestedRoom.world.Rooms[startPos].Items) != 0 {
@@ -653,130 +653,15 @@ func TestPickupDropKeycardAndContestedPickup(t *testing.T) {
 	}
 
 	capRegistry, capRoom, capParts, capSessions := mvpActiveFixture(t, 1, world)
-	capRoom.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemMedGel}}
+	capRoom.world.Rooms[startPos].Items = []game.Item{{Type: game.ItemBandage}}
 	capParts[0].player.Inventory = make([]game.Item, game.MaxInventory)
 	before := capRoom.revision
-	if _, err := capRegistry.SubmitAction("TEST01", capSessions[0], Action{Kind: ActionPickup, Item: game.ItemMedGel}); !errors.Is(err, ErrInvalidAction) {
+	if _, err := capRegistry.SubmitAction("TEST01", capSessions[0], Action{Kind: ActionPickup, Item: game.ItemBandage}); !errors.Is(err, ErrInvalidAction) {
 		t.Fatalf("full inventory pickup error = %v, want ErrInvalidAction", err)
 	}
 	if capRoom.revision != before || len(capRoom.world.Rooms[startPos].Items) != 1 {
 		t.Fatal("full inventory pickup mutated state")
 	}
-}
-
-func TestUseItemEffects(t *testing.T) {
-	t.Run("med_gel capped heal", func(t *testing.T) {
-		world := mvpGridWorld(1, 1, game.Pos{X: 0, Y: 0})
-		registry, _, participants, sessions := mvpActiveFixture(t, 1, world)
-		participants[0].player.Health = 90
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
-		snapshot := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemMedGel})
-		if snapshot.Viewer.Player.Health != 100 {
-			t.Fatalf("capped heal health = %d, want 100", snapshot.Viewer.Player.Health)
-		}
-		if len(snapshot.Viewer.Player.Inventory) != 0 {
-			t.Fatalf("med_gel not consumed: %+v", snapshot.Viewer.Player.Inventory)
-		}
-		registry, _, participants, sessions = mvpActiveFixture(t, 1, world)
-		participants[0].player.Health = 50
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
-		snapshot = mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemMedGel})
-		if snapshot.Viewer.Player.Health != 50+game.HealAmount {
-			t.Fatalf("uncapped heal health = %d, want %d", snapshot.Viewer.Player.Health, 50+game.HealAmount)
-		}
-	})
-
-	t.Run("charge destroys shared wall and makes noise", func(t *testing.T) {
-		world := mvpGridWorld(2, 1, game.Pos{X: 0, Y: 0})
-		start := world.Rooms[game.Pos{X: 0, Y: 0}]
-		east := world.Rooms[game.Pos{X: 1, Y: 0}]
-		start.EWall = game.Wall{Type: game.WallDestructible, Health: 30}
-		east.WWall = game.Wall{Type: game.WallDestructible, Health: 30}
-		registry, room, participants, sessions := mvpActiveFixture(t, 1, world)
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemCharge}}
-		snapshot := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemCharge, Direction: "east"})
-		if start.EWall.Type != game.WallEmpty || start.EWall.Health != 0 {
-			t.Fatalf("start east wall = %+v, want empty", start.EWall)
-		}
-		if east.WWall.Type != game.WallEmpty || east.WWall.Health != 0 {
-			t.Fatalf("neighbor west wall = %+v, want empty", east.WWall)
-		}
-		if len(snapshot.Viewer.Player.Inventory) != 0 {
-			t.Fatalf("charge not consumed: %+v", snapshot.Viewer.Player.Inventory)
-		}
-		if room.noise[game.Pos{X: 0, Y: 0}] != game.ChargeNoise-1 {
-			t.Fatalf("charge noise = %d, want %d", room.noise[game.Pos{X: 0, Y: 0}], game.ChargeNoise-1)
-		}
-		if snapshot.Noise[game.Pos{X: 0, Y: 0}] != game.ChargeNoise-1 {
-			t.Fatalf("snapshot charge noise = %+v", snapshot.Noise)
-		}
-		foundLog := false
-		for _, entry := range snapshot.Log {
-			if entry == "Seat 1 blasted the east wall." {
-				foundLog = true
-			}
-		}
-		if !foundLog {
-			t.Fatalf("charge success log missing: %v", snapshot.Log)
-		}
-	})
-
-	t.Run("contested charges only one breaks wall", func(t *testing.T) {
-		world := mvpGridWorld(2, 1, game.Pos{X: 0, Y: 0})
-		start := world.Rooms[game.Pos{X: 0, Y: 0}]
-		east := world.Rooms[game.Pos{X: 1, Y: 0}]
-		start.EWall = game.Wall{Type: game.WallDestructible, Health: 30}
-		east.WWall = game.Wall{Type: game.WallDestructible, Health: 30}
-		registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemCharge}}
-		participants[1].player.Inventory = []game.Item{{Type: game.ItemCharge}}
-		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemCharge, Direction: "east"})
-		after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionUseItem, Item: game.ItemCharge, Direction: "east"})
-		if len(participants[0].player.Inventory) != 0 || len(participants[1].player.Inventory) != 0 {
-			t.Fatal("contested charges did not consume both charges")
-		}
-		if room.noise[game.Pos{X: 0, Y: 0}] != game.ChargeNoise-1 {
-			t.Fatalf("contested charge noise = %d, want %d", room.noise[game.Pos{X: 0, Y: 0}], game.ChargeNoise-1)
-		}
-		foundFailure := false
-		for _, entry := range after.Log {
-			if entry == "Seat 2 failed to blast the east wall." {
-				foundFailure = true
-			}
-		}
-		if !foundFailure {
-			t.Fatalf("second charge failure log missing: %v", after.Log)
-		}
-	})
-
-	t.Run("clapper adds noise to adjacent room", func(t *testing.T) {
-		world := mvpGridWorld(2, 1, game.Pos{X: 0, Y: 0})
-		registry, room, participants, sessions := mvpActiveFixture(t, 1, world)
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemClapper}}
-		snapshot := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionUseItem, Item: game.ItemClapper, Direction: "east"})
-		if room.noise[game.Pos{X: 1, Y: 0}] != game.ClapperNoise-1 {
-			t.Fatalf("clapper neighbor noise = %d, want %d", room.noise[game.Pos{X: 1, Y: 0}], game.ClapperNoise-1)
-		}
-		if len(snapshot.Viewer.Player.Inventory) != 0 {
-			t.Fatalf("clapper not consumed: %+v", snapshot.Viewer.Player.Inventory)
-		}
-		if len(snapshot.Noise) != 0 {
-			t.Fatalf("unexplored neighbor noise leaked into snapshot: %+v", snapshot.Noise)
-		}
-		room.world.Explored[game.Pos{X: 1, Y: 0}] = world.Rooms[game.Pos{X: 1, Y: 0}]
-		revealed, err := registry.Snapshot("TEST01", sessions[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if revealed.Noise[game.Pos{X: 1, Y: 0}] != game.ClapperNoise-1 {
-			t.Fatalf("explored neighbor noise = %+v, want %d", revealed.Noise, game.ClapperNoise-1)
-		}
-		revealed.Noise[game.Pos{X: 1, Y: 0}] = 99
-		actual, _ := registry.Snapshot("TEST01", sessions[0])
-		if actual.Noise[game.Pos{X: 1, Y: 0}] != game.ClapperNoise-1 {
-			t.Fatal("mutating snapshot Noise changed live noise")
-		}
-	})
 }
 
 func TestCrewCannotDirectlyAttackPlayers(t *testing.T) {
@@ -1028,7 +913,7 @@ func TestFinishEvaluatesRolesAndRevealsSnapshot(t *testing.T) {
 		registry, room, participants, sessions := mvpActiveFixture(t, 2, world)
 		participants[0].player.Role = game.Role{Kind: game.RoleKillIntruder}
 		participants[1].player.Role = game.Role{Kind: game.RoleFindKeycard}
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
+		participants[0].player.Inventory = []game.Item{{Type: game.ItemBandage}}
 		participants[0].player.IntrudersKilled = 1
 		participants[1].player.Inventory = []game.Item{{Type: game.ItemKeycard}}
 		participants[1].player.FoundKeycard = true
@@ -1044,7 +929,7 @@ func TestFinishEvaluatesRolesAndRevealsSnapshot(t *testing.T) {
 		if active.Status != Active {
 			t.Fatalf("status = %v, want Active", active.Status)
 		}
-		if active.Viewer.Player.Role.Kind != game.RoleKillIntruder || !active.Viewer.Player.HasItem(game.ItemMedGel) || active.Viewer.Player.IntrudersKilled != 1 {
+		if active.Viewer.Player.Role.Kind != game.RoleKillIntruder || !active.Viewer.Player.HasItem(game.ItemBandage) || active.Viewer.Player.IntrudersKilled != 1 {
 			t.Fatalf("viewer fields not retained: %+v", active.Viewer.Player)
 		}
 		if !active.Viewer.Locked || active.Viewer.ObjectiveComplete || active.Viewer.Winner {
@@ -1302,7 +1187,7 @@ func assertLogHasGenericItemEvent(t *testing.T, log []string, want string) {
 	t.Helper()
 	found := false
 	for _, entry := range log {
-		if strings.Contains(strings.ToLower(entry), "keycard") || strings.Contains(strings.ToLower(entry), "med_gel") {
+		if strings.Contains(strings.ToLower(entry), "keycard") || strings.Contains(strings.ToLower(entry), "bandage") {
 			t.Fatalf("log leaks item identity: %q", entry)
 		}
 		if entry == want {
@@ -1333,7 +1218,7 @@ func TestSharedLogDoesNotLeakHiddenIntruderOrItemInfo(t *testing.T) {
 		if strings.Contains(lower, "intruder-") {
 			t.Fatalf("shared log leaks intruder ID: %q", entry)
 		}
-		if strings.Contains(lower, "keycard") || strings.Contains(lower, "med_gel") {
+		if strings.Contains(lower, "keycard") || strings.Contains(lower, "bandage") {
 			t.Fatalf("shared log leaks item identity: %q", entry)
 		}
 		if entry == "An intruder moved." {
@@ -1471,14 +1356,14 @@ func TestRoomItemLimitRejectsAndResolvesDrops(t *testing.T) {
 		startPos := game.Pos{X: 0, Y: 0}
 		room.world.Rooms[startPos].Items = make([]game.Item, MaxRoomItems)
 		for i := range room.world.Rooms[startPos].Items {
-			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemMedGel}
+			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemBandage}
 		}
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
+		participants[0].player.Inventory = []game.Item{{Type: game.ItemBandage}}
 		before := room.revision
-		if _, err := registry.SubmitAction("TEST01", sessions[0], Action{Kind: ActionDropItem, Item: game.ItemMedGel}); !errors.Is(err, ErrInvalidAction) {
+		if _, err := registry.SubmitAction("TEST01", sessions[0], Action{Kind: ActionDropItem, Item: game.ItemBandage}); !errors.Is(err, ErrInvalidAction) {
 			t.Fatalf("full room drop error = %v, want ErrInvalidAction", err)
 		}
-		if room.revision != before || len(room.world.Rooms[startPos].Items) != MaxRoomItems || !participants[0].player.HasItem(game.ItemMedGel) {
+		if room.revision != before || len(room.world.Rooms[startPos].Items) != MaxRoomItems || !participants[0].player.HasItem(game.ItemBandage) {
 			t.Fatalf("rejected full room drop mutated state: items=%d inventory=%+v", len(room.world.Rooms[startPos].Items), participants[0].player.Inventory)
 		}
 	})
@@ -1489,16 +1374,16 @@ func TestRoomItemLimitRejectsAndResolvesDrops(t *testing.T) {
 		startPos := game.Pos{X: 0, Y: 0}
 		room.world.Rooms[startPos].Items = make([]game.Item, MaxRoomItems-1)
 		for i := range room.world.Rooms[startPos].Items {
-			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemMedGel}
+			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemBandage}
 		}
-		participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
+		participants[0].player.Inventory = []game.Item{{Type: game.ItemBandage}}
 		participants[1].player.Inventory = []game.Item{{Type: game.ItemClapper}}
-		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionDropItem, Item: game.ItemMedGel})
+		mvpSubmit(t, registry, sessions[0], Action{Kind: ActionDropItem, Item: game.ItemBandage})
 		after := mvpSubmit(t, registry, sessions[1], Action{Kind: ActionDropItem, Item: game.ItemClapper})
 		if len(room.world.Rooms[startPos].Items) != MaxRoomItems {
 			t.Fatalf("room item count = %d, want %d", len(room.world.Rooms[startPos].Items), MaxRoomItems)
 		}
-		if participants[0].player.HasItem(game.ItemMedGel) {
+		if participants[0].player.HasItem(game.ItemBandage) {
 			t.Fatal("seat 1 item not dropped")
 		}
 		if !participants[1].player.HasItem(game.ItemClapper) {
@@ -1524,9 +1409,9 @@ func TestRoomItemLimitRejectsAndResolvesDrops(t *testing.T) {
 		startPos := game.Pos{X: 0, Y: 0}
 		room.world.Rooms[startPos].Items = make([]game.Item, MaxRoomItems)
 		for i := range room.world.Rooms[startPos].Items {
-			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemMedGel}
+			room.world.Rooms[startPos].Items[i] = game.Item{Type: game.ItemBandage}
 		}
-		after := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionPickup, Item: game.ItemMedGel})
+		after := mvpSubmit(t, registry, sessions[0], Action{Kind: ActionPickup, Item: game.ItemBandage})
 		if len(after.Viewer.Player.Inventory) != 1 || len(room.world.Rooms[startPos].Items) != MaxRoomItems-1 {
 			t.Fatalf("pickup from full room inventory=%+v roomItems=%d", after.Viewer.Player.Inventory, len(room.world.Rooms[startPos].Items))
 		}
@@ -1596,7 +1481,7 @@ func TestSnapshotDeepCopyIndependence(t *testing.T) {
 		{X: 0, Y: 0}: world.Rooms[game.Pos{X: 0, Y: 0}],
 		{X: 1, Y: 0}: world.Rooms[game.Pos{X: 1, Y: 0}],
 	}
-	participants[0].player.Inventory = []game.Item{{Type: game.ItemMedGel}}
+	participants[0].player.Inventory = []game.Item{{Type: game.ItemBandage}}
 	participants[1].player.Inventory = []game.Item{{Type: game.ItemKeycard}}
 	participants[1].player.FoundKeycard = true
 	participants[1].player.IntrudersKilled = 1

@@ -220,7 +220,7 @@ func TestRoomDescriptionAbbreviatesWallsInCompassOrder(t *testing.T) {
 	if strings.Join(gotDirections, ",") != "N,S,E,W" {
 		t.Fatalf("wall directions = %v, want N,S,E,W", gotDirections)
 	}
-	const want = "N: Door. S: Destructible wall · 2 integrity. E: Open passage. W: Hidden door."
+	const want = "N: Closed door. S: Destructible wall · 2 integrity. E: Open passage. W: Closed hidden door."
 	if got := roomDescription(snapshot); got != want {
 		t.Fatalf("roomDescription = %q, want %q", got, want)
 	}

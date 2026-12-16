@@ -19,6 +19,7 @@ const (
 	ActionDropItem ActionKind = "drop_item"
 	ActionUseItem  ActionKind = "use_item"
 	ActionAttack   ActionKind = "attack"
+	ActionReload   ActionKind = "reload"
 )
 
 type TargetKind string
@@ -35,6 +36,9 @@ type Action struct {
 	Kind       ActionKind
 	Direction  string
 	Item       game.ItemType
+	Weapon     game.ItemType
+	Distance   int
+	Count      int
 	TargetKind TargetKind
 	TargetID   string
 }
@@ -55,8 +59,16 @@ func normalizeAction(action Action) Action {
 	action.Kind = ActionKind(strings.ToLower(strings.TrimSpace(string(action.Kind))))
 	action.Direction = strings.ToLower(strings.TrimSpace(action.Direction))
 	action.Item = game.ItemType(strings.TrimSpace(string(action.Item)))
+	action.Weapon = game.ItemType(strings.TrimSpace(string(action.Weapon)))
 	action.TargetKind = TargetKind(strings.ToLower(strings.TrimSpace(string(action.TargetKind))))
 	action.TargetID = strings.TrimSpace(action.TargetID)
+	if action.Kind == ActionReload && action.Weapon == "" {
+		action.Weapon = game.ItemRevolver
+	}
+	if action.Kind == ActionUseItem && action.Distance == 0 &&
+		(action.Item == game.ItemClapper || action.Item == game.ItemGrenade) {
+		action.Distance = 1
+	}
 	return action
 }
 
@@ -283,7 +295,7 @@ func (room *match) ensureKeycardLocked() {
 	if target == nil {
 		return
 	}
-	target.Items = append(target.Items, game.Item{Type: game.ItemKeycard})
+	target.Items = append(target.Items, game.NewItem(game.ItemKeycard, room.rng))
 }
 
 func (room *match) validateActionLocked(actor *participant, action Action) error {
@@ -325,27 +337,57 @@ func (room *match) validateActionLocked(actor *participant, action Action) error
 			return ErrInvalidAction
 		}
 		switch action.Item {
-		case game.ItemMedGel:
-			return nil
+		case game.ItemBandage:
+			if action.TargetKind == "" && action.TargetID == "" {
+				return nil
+			}
+			if action.TargetKind != TargetPlayer || action.TargetID == "" {
+				return ErrInvalidAction
+			}
+			for _, member := range room.players {
+				if member.id == action.TargetID {
+					if member.player.Alive && member.player.Position == position {
+						return nil
+					}
+					return ErrInvalidAction
+				}
+			}
+			return ErrInvalidAction
 		case game.ItemCharge:
 			wall, ok := wallForDirection(currentRoom, action.Direction)
-			if !ok || wall.Type != game.WallDestructible {
+			if !ok || !chargeTargetsBarrier(*wall) {
 				return ErrInvalidAction
 			}
 			return nil
-		case game.ItemClapper:
-			neighbor, ok := directionNeighbor(position, action.Direction)
-			if !ok {
+		case game.ItemClapper, game.ItemGrenade:
+			distance := throwDistance(action)
+			if distance < 1 || distance > 2 {
 				return ErrInvalidAction
 			}
-			option, ok := moveOptionForDirection(room.world.GetPossibleMoves(position), action.Direction)
-			if !ok || !option.Possible || room.world.Rooms[neighbor] == nil {
+			if _, ok := room.world.ThrowDestination(position, action.Direction, distance); !ok {
+				return ErrInvalidAction
+			}
+			return nil
+		case game.ItemKeycard:
+			if firstUsableKeycardIndex(actor.player.Inventory) < 0 {
+				return ErrInvalidAction
+			}
+			wall, ok := wallForDirection(currentRoom, action.Direction)
+			if !ok || !wall.IsDoor() || wall.Broken {
 				return ErrInvalidAction
 			}
 			return nil
 		default:
 			return ErrInvalidAction
 		}
+	case ActionReload:
+		if action.Weapon == "" || action.Item == "" || action.Count < 1 {
+			return ErrInvalidAction
+		}
+		if maxReloadRounds(&actor.player, action.Weapon, action.Item) < action.Count {
+			return ErrInvalidAction
+		}
+		return nil
 	case ActionAttack:
 		if action.TargetID == "" || action.TargetKind != TargetIntruder {
 			return ErrInvalidAction
@@ -458,36 +500,32 @@ func (room *match) resolveRoundLocked() {
 		}
 	}
 
-	type movePlan struct {
-		actor *participant
-		dest  game.Pos
-	}
-	plans := make([]movePlan, 0)
+	// Moves resolve first so a placer can flee before a delayed charge explodes.
 	for _, actor := range living {
-		action := *actor.locked
-		if action.Kind != ActionMove {
+		if actor.locked == nil || actor.locked.Kind != ActionMove {
 			continue
 		}
+		action := *actor.locked
 		dest, ok := directionNeighbor(actor.player.Position, action.Direction)
 		if !ok {
 			continue
 		}
-		plans = append(plans, movePlan{actor: actor, dest: dest})
-	}
-	for _, plan := range plans {
-		plan.actor.player.Position = plan.dest
-		if destRoom := room.world.Rooms[plan.dest]; destRoom != nil {
+		actor.player.Position = dest
+		if destRoom := room.world.Rooms[dest]; destRoom != nil {
 			if room.world.Explored == nil {
 				room.world.Explored = make(map[game.Pos]*game.Room)
 			}
-			room.world.Explored[plan.dest] = destRoom
+			room.world.Explored[dest] = destRoom
 		}
-		room.addNoiseLocked(plan.dest, game.MoveNoise)
-		room.appendLogLocked(fmt.Sprintf("Seat %d moved to (%d, %d).", plan.actor.Seat, plan.dest.X, plan.dest.Y))
+		room.addNoiseLocked(dest, game.MoveNoise)
+		room.appendLogLocked(fmt.Sprintf("Seat %d moved to (%d, %d).", actor.Seat, dest.X, dest.Y))
 	}
 
+	// Charges placed during the previous round detonate after movement.
+	room.detonateArmedChargesLocked()
+
 	for _, actor := range living {
-		if actor.locked == nil {
+		if actor.locked == nil || !actor.player.Alive {
 			continue
 		}
 		action := *actor.locked
@@ -499,13 +537,7 @@ func (room *match) resolveRoundLocked() {
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to pick up an item.", actor.Seat))
 				continue
 			}
-			itemIndex := -1
-			for i, item := range currentRoom.Items {
-				if item.Type == action.Item {
-					itemIndex = i
-					break
-				}
-			}
+			itemIndex := firstItemIndex(currentRoom.Items, action.Item)
 			if itemIndex < 0 {
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to pick up an item.", actor.Seat))
 				continue
@@ -524,59 +556,42 @@ func (room *match) resolveRoundLocked() {
 		case ActionDropItem:
 			position := actor.player.Position
 			currentRoom := room.world.Rooms[position]
-			if currentRoom == nil || len(currentRoom.Items) >= MaxRoomItems || !actor.player.RemoveItem(action.Item) {
+			itemIndex := firstItemIndex(actor.player.Inventory, action.Item)
+			if currentRoom == nil || len(currentRoom.Items) >= MaxRoomItems || itemIndex < 0 {
 				room.appendLogLocked(fmt.Sprintf("Seat %d failed to drop an item.", actor.Seat))
 				continue
 			}
-			currentRoom.Items = append(currentRoom.Items, game.Item{Type: action.Item})
-			if action.Item == game.ItemKeycard && !actor.player.HasItem(game.ItemKeycard) {
+			dropped := actor.player.Inventory[itemIndex]
+			actor.player.Inventory = append(actor.player.Inventory[:itemIndex], actor.player.Inventory[itemIndex+1:]...)
+			currentRoom.Items = append(currentRoom.Items, dropped)
+			if dropped.Type == game.ItemKeycard && !actor.player.HasItem(game.ItemKeycard) {
 				actor.player.FoundKeycard = false
 			}
 			room.appendLogLocked(fmt.Sprintf("Seat %d dropped an item.", actor.Seat))
 		case ActionUseItem:
 			switch action.Item {
-			case game.ItemMedGel:
-				if !actor.player.RemoveItem(game.ItemMedGel) {
-					room.appendLogLocked(fmt.Sprintf("Seat %d failed to use med_gel.", actor.Seat))
-					continue
-				}
-				actor.player.Health += game.HealAmount
-				if actor.player.Health > 100 {
-					actor.player.Health = 100
-				}
-				room.appendLogLocked(fmt.Sprintf("Seat %d used med_gel.", actor.Seat))
+			case game.ItemBandage:
+				room.useBandageLocked(actor, action)
 			case game.ItemCharge:
-				if !actor.player.RemoveItem(game.ItemCharge) {
-					room.appendLogLocked(fmt.Sprintf("Seat %d failed to use charge.", actor.Seat))
-					continue
-				}
-				position := actor.player.Position
-				if room.world.DamageWall(position, action.Direction, game.ChargeDamage) {
-					room.addNoiseLocked(position, game.ChargeNoise)
-					room.appendLogLocked(fmt.Sprintf("Seat %d blasted the %s wall.", actor.Seat, action.Direction))
-				} else {
-					room.appendLogLocked(fmt.Sprintf("Seat %d failed to blast the %s wall.", actor.Seat, action.Direction))
-				}
+				room.placeChargeLocked(actor, action)
 			case game.ItemClapper:
-				if !actor.player.RemoveItem(game.ItemClapper) {
-					room.appendLogLocked(fmt.Sprintf("Seat %d failed to use clapper.", actor.Seat))
-					continue
-				}
-				neighbor, ok := directionNeighbor(actor.player.Position, action.Direction)
-				if !ok {
-					room.appendLogLocked(fmt.Sprintf("Seat %d failed to throw clapper.", actor.Seat))
-					continue
-				}
-				room.addNoiseLocked(neighbor, game.ClapperNoise)
-				room.appendLogLocked(fmt.Sprintf("Seat %d threw a clapper %s.", actor.Seat, action.Direction))
+				room.useClapperLocked(actor, action)
+			case game.ItemGrenade:
+				room.throwGrenadeLocked(actor, action)
+			case game.ItemKeycard:
+				room.useKeycardLocked(actor, action)
+			default:
+				room.appendLogLocked(fmt.Sprintf("Seat %d failed to use an item.", actor.Seat))
 			}
+		case ActionReload:
+			room.reloadWeaponLocked(actor, action)
 		}
 	}
 
 	intruderDamage := make(map[string]int)
 	intruderAttackers := make(map[string][]*participant)
 	for _, actor := range living {
-		if actor.locked == nil || actor.locked.Kind != ActionAttack {
+		if actor.locked == nil || actor.locked.Kind != ActionAttack || !actor.player.Alive {
 			continue
 		}
 		action := *actor.locked

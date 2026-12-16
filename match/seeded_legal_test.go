@@ -70,10 +70,18 @@ func legalFixture() Snapshot {
 		Items: []game.Item{{Type: game.ItemClapper}},
 	}
 	pos := game.Pos{X: 2, Y: 2}
+	eastOne := game.Pos{X: 3, Y: 2}
+	eastTwo := game.Pos{X: 4, Y: 2}
+	eastRoomOne := &game.Room{WWall: game.Wall{Type: game.WallEmpty}, EWall: game.Wall{Type: game.WallEmpty}}
+	eastRoomTwo := &game.Room{WWall: game.Wall{Type: game.WallEmpty}}
 	world := game.Map{
-		Width:    5,
-		Length:   5,
-		Rooms:    map[game.Pos]*game.Room{pos: room},
+		Width:  5,
+		Length: 5,
+		Rooms: map[game.Pos]*game.Room{
+			pos:     room,
+			eastOne: eastRoomOne,
+			eastTwo: eastRoomTwo,
+		},
 		StartPos: pos,
 		Explored: map[game.Pos]*game.Room{pos: room},
 	}
@@ -90,7 +98,7 @@ func legalFixture() Snapshot {
 			Position: pos,
 			Role:     game.Role{Kind: game.RoleSurvive},
 			Inventory: []game.Item{
-				{Type: game.ItemMedGel},
+				{Type: game.ItemBandage},
 				{Type: game.ItemCharge},
 				{Type: game.ItemClapper},
 				{Type: game.ItemKeycard},
@@ -139,13 +147,15 @@ func TestLegalActionsCoverPlayerOptionsWithoutPlayerTargets(t *testing.T) {
 		"wait",
 		"move_east",
 		"pickup:clapper",
+		"drop_item:bandage",
 		"drop_item:charge",
 		"drop_item:clapper",
 		"drop_item:keycard",
-		"drop_item:med_gel",
-		"use_item:med_gel",
+		"use_item:bandage",
+		"use_item:bandage:player:p2",
 		"use_item:charge:north",
-		"use_item:clapper:east",
+		"use_item:clapper:east:1",
+		"use_item:clapper:east:2",
 		"attack:intruder:intruder-1",
 	}
 	if !reflect.DeepEqual(ids, want) {

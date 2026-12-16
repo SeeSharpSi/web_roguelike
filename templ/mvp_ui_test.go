@@ -134,7 +134,7 @@ func TestDirectiveRendersRoleLabelObjectiveAndPlaceholder(t *testing.T) {
 func TestSimultaneousActionUIAndForms(t *testing.T) {
 	position := game.Pos{X: 0, Y: 0}
 	world := mvpRoomWorld()
-	world.Rooms[position].Items = []game.Item{{Type: game.ItemKeycard}, {Type: game.ItemMedGel}}
+	world.Rooms[position].Items = []game.Item{{Type: game.ItemKeycard}, {Type: game.ItemBandage}}
 	viewer := match.ParticipantView{
 		ID:       "viewer-id",
 		Username: "Lead",
@@ -148,7 +148,7 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 			Position: position,
 			Role:     game.Role{Kind: game.RoleKillIntruder},
 			Inventory: []game.Item{
-				{Type: game.ItemMedGel},
+				{Type: game.ItemBandage},
 				{Type: game.ItemCharge},
 				{Type: game.ItemClapper},
 				{Type: game.ItemKeycard},
@@ -220,12 +220,12 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 		`aria-label="Wait"`,
 		`name="action" value="pickup"`,
 		`name="item" value="keycard"`,
-		`name="item" value="med_gel"`,
-		`Pick up Keycard`,
-		`Pick up Med gel`,
+		`name="item" value="bandage"`,
+		`Pick up Key card`,
+		`Pick up Bandage`,
 		`name="action" value="use_item"`,
 		`name="action" value="drop_item"`,
-		`data-use-item="med_gel"`,
+		`data-use-item="bandage"`,
 		`data-use-item="charge"`,
 		`data-use-item="clapper"`,
 		`aria-label="Direction for Charge"`,
@@ -250,10 +250,17 @@ func TestSimultaneousActionUIAndForms(t *testing.T) {
 	if strings.Contains(html, `data-use-item="keycard"`) {
 		t.Error("keycard rendered an active use form instead of a passive token")
 	}
-	for _, forbidden := range []string{
-		`data-target-kind="player"`,
+	for _, fragment := range []string{
+		`data-use-target="crew-id"`,
 		`name="target_kind" value="player"`,
 		`name="target_id" value="crew-id"`,
+		`Heal P2 Bo`,
+	} {
+		if !strings.Contains(html, fragment) {
+			t.Errorf("same-room bandage teammate form missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{
 		`Attack Bo`,
 		`Round 1 / 20 ·`,
 		`P1 / VITALS`,
@@ -330,7 +337,7 @@ func TestAttackPanelEmptyWhenOnlyCrewShareRoom(t *testing.T) {
 func TestLockedAndDeadViewerDisableAllActionSubmits(t *testing.T) {
 	position := game.Pos{X: 0, Y: 0}
 	world := mvpRoomWorld()
-	world.Rooms[position].Items = []game.Item{{Type: game.ItemMedGel}}
+	world.Rooms[position].Items = []game.Item{{Type: game.ItemBandage}}
 	baseViewer := match.ParticipantView{
 		ID:       "viewer-id",
 		Username: "Lead",
@@ -342,7 +349,7 @@ func TestLockedAndDeadViewerDisableAllActionSubmits(t *testing.T) {
 			Strength:  1,
 			Position:  position,
 			Role:      game.Role{Kind: game.RoleSurvive},
-			Inventory: []game.Item{{Type: game.ItemMedGel}, {Type: game.ItemCharge}},
+			Inventory: []game.Item{{Type: game.ItemBandage}, {Type: game.ItemCharge}},
 		},
 	}
 	crew := match.ParticipantView{
@@ -637,7 +644,7 @@ func TestDropButtonsDisableWhenRoomIsFull(t *testing.T) {
 		world := mvpRoomWorld()
 		items := make([]game.Item, 0, itemCount)
 		for i := 0; i < itemCount; i++ {
-			items = append(items, game.Item{Type: game.ItemMedGel})
+			items = append(items, game.Item{Type: game.ItemBandage})
 		}
 		world.Rooms[position].Items = items
 		viewer := match.ParticipantView{
@@ -651,7 +658,7 @@ func TestDropButtonsDisableWhenRoomIsFull(t *testing.T) {
 				Strength:  1,
 				Position:  position,
 				Role:      game.Role{Kind: game.RoleSurvive},
-				Inventory: []game.Item{{Type: game.ItemMedGel}},
+				Inventory: []game.Item{{Type: game.ItemBandage}},
 			},
 		}
 		return match.Snapshot{
@@ -665,11 +672,11 @@ func TestDropButtonsDisableWhenRoomIsFull(t *testing.T) {
 			MaxRounds:    20,
 		}
 	}
-	dropFormRE := regexp.MustCompile(`(?s)<form[^>]*data-drop-item="med_gel"[^>]*>(.*?)</form>`)
+	dropFormRE := regexp.MustCompile(`(?s)<form[^>]*data-drop-item="bandage"[^>]*>(.*?)</form>`)
 	fullHTML := renderMVPRoomState(t, makeSnapshot(match.MaxRoomItems))
 	fullForm := dropFormRE.FindStringSubmatch(fullHTML)
 	if len(fullForm) != 2 {
-		t.Fatal("full room missing med_gel drop form")
+		t.Fatal("full room missing bandage drop form")
 	}
 	if !strings.Contains(fullForm[1], "disabled") || !strings.Contains(fullForm[1], "Current room is full") {
 		t.Errorf("full room drop form should be disabled with full-room title: %s", fullForm[1])
@@ -677,9 +684,96 @@ func TestDropButtonsDisableWhenRoomIsFull(t *testing.T) {
 	roomNotFullHTML := renderMVPRoomState(t, makeSnapshot(match.MaxRoomItems-1))
 	notFullForm := dropFormRE.FindStringSubmatch(roomNotFullHTML)
 	if len(notFullForm) != 2 {
-		t.Fatal("non-full room missing med_gel drop form")
+		t.Fatal("non-full room missing bandage drop form")
 	}
 	if strings.Contains(notFullForm[1], "disabled") {
 		t.Errorf("non-full room drop form should be enabled: %s", notFullForm[1])
+	}
+}
+
+func TestItemInventoryFormsDescriptionsAndDepletedKeycard(t *testing.T) {
+	position := game.Pos{X: 0, Y: 0}
+	world := mvpRoomWorld()
+	viewer := match.ParticipantView{
+		ID:       "viewer-id",
+		Username: "Lead",
+		Seat:     1,
+		Player: game.Player{
+			Name:     "Ada",
+			Alive:    true,
+			Health:   60,
+			Strength: 1,
+			Position: position,
+			Role:     game.Role{Kind: game.RoleSurvive},
+			Inventory: []game.Item{
+				{Type: game.ItemBandage, Power: 17},
+				{Type: game.ItemKeycard, Uses: 2},
+				{Type: game.ItemGrenade, Power: 27},
+				{Type: game.ItemAmmo38, Count: 5},
+				{Type: game.ItemRevolver, Loaded: 1},
+			},
+			FoundKeycard: true,
+		},
+	}
+	crew := match.ParticipantView{
+		ID:       "crew-id",
+		Username: "Scout",
+		Seat:     2,
+		Player:   game.Player{Name: "Bo", Alive: true, Health: 70, Strength: 1, Position: position},
+	}
+	snapshot := match.Snapshot{
+		Code:         "ABCDEF",
+		Status:       match.Active,
+		HostPlayerID: viewer.ID,
+		Players:      []match.ParticipantView{viewer, crew},
+		Viewer:       viewer,
+		World:        world,
+		Round:        1,
+		MaxRounds:    20,
+	}
+	html := renderMVPRoomState(t, snapshot)
+	for _, fragment := range []string{
+		`heals 17 health`,
+		`opens or closes an unbroken adjacent door (2 uses remaining)`,
+		`deals 27 damage`,
+		`×5`,
+		`1/6`,
+		`data-use-item="bandage"`,
+		`data-use-target="crew-id"`,
+		`Heal P2 Bo`,
+		`data-use-item="keycard"`,
+		`aria-label="Direction for Key card"`,
+		`data-use-item="grenade"`,
+		`aria-label="Direction for Grenade"`,
+		`aria-label="Distance for Grenade"`,
+		`2 rooms`,
+		`data-reload-weapon="revolver_38"`,
+		`aria-label="Rounds to load into revolver"`,
+		`name="weapon" value="revolver_38"`,
+		`name="item" value="ammo_38"`,
+		`>Reload</button>`,
+		`name="count"`,
+	} {
+		if !strings.Contains(html, fragment) {
+			t.Errorf("inventory item UI missing %q", fragment)
+		}
+	}
+	for count := 1; count <= 5; count++ {
+		if !strings.Contains(html, `value="`+string(rune('0'+count))+`"`) {
+			t.Errorf("reload count option %d missing", count)
+		}
+	}
+
+	depleted := viewer
+	depleted.Player.Inventory = []game.Item{{Type: game.ItemKeycard, Uses: 0}}
+	depletedSnapshot := snapshot
+	depletedSnapshot.Viewer = depleted
+	depletedSnapshot.Players = []match.ParticipantView{depleted, crew}
+	depletedHTML := renderMVPRoomState(t, depletedSnapshot)
+	if !strings.Contains(depletedHTML, `Unusable (0 uses)`) {
+		t.Error("depleted keycard missing unusable label")
+	}
+	if strings.Contains(depletedHTML, `data-use-item="keycard"`) {
+		t.Error("depleted keycard rendered active use form")
 	}
 }
