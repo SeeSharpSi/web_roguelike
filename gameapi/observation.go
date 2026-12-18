@@ -118,11 +118,14 @@ type WallsView struct {
 }
 
 type IntruderView struct {
-	ID       string       `json:"id"`
-	Type     string       `json:"type"`
-	Health   int          `json:"health"`
-	Strength float64      `json:"strength"`
-	Position PositionView `json:"position"`
+	ID           string       `json:"id"`
+	Type         string       `json:"type"`
+	Health       int          `json:"health"`
+	Strength     float64      `json:"strength"`
+	Position     PositionView `json:"position"`
+	DisguiseSeat int          `json:"disguise_seat,omitempty"`
+	HasKeycard   bool         `json:"has_keycard,omitempty"`
+	KeycardUses  int          `json:"keycard_uses,omitempty"`
 }
 
 type CurrentRoomView struct {
@@ -273,11 +276,14 @@ func Build(snapshot match.Snapshot) Observation {
 			continue
 		}
 		intruders = append(intruders, IntruderView{
-			ID:       intruder.ID,
-			Type:     intruder.Type,
-			Health:   intruder.Health,
-			Strength: intruder.Strength,
-			Position: positionView(intruder.Position, snapshot.World.Length),
+			ID:           intruder.ID,
+			Type:         intruder.Type,
+			Health:       intruder.Health,
+			Strength:     intruder.Strength,
+			Position:     positionView(intruder.Position, snapshot.World.Length),
+			DisguiseSeat: intruder.DisguiseSeat,
+			HasKeycard:   intruder.HasUsableKeycard(),
+			KeycardUses:  intruder.KeycardUses,
 		})
 	}
 	sort.Slice(intruders, func(i, j int) bool { return intruders[i].ID < intruders[j].ID })

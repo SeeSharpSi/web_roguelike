@@ -192,8 +192,12 @@ func (room *match) spawnIntrudersLocked(ordered []*participant) {
 	if count > len(candidates) {
 		count = len(candidates)
 	}
+	seats := make([]int, 0, len(ordered))
+	for _, member := range ordered {
+		seats = append(seats, member.Seat)
+	}
 	for i := 0; i < count; i++ {
-		room.intruders = append(room.intruders, game.NewIntruder(fmt.Sprintf("intruder-%d", i+1), candidates[i]))
+		room.intruders = append(room.intruders, game.NewRandomEnemy(fmt.Sprintf("intruder-%d", i+1), candidates[i], seats, room.rng))
 	}
 }
 
@@ -687,12 +691,7 @@ func (room *match) resolveRoundLocked() {
 		if !hasTarget {
 			continue
 		}
-		step, ok := game.NextStepToward(&room.world, enemy.Position, targetPos)
-		if !ok || step == enemy.Position {
-			continue
-		}
-		enemy.Position = step
-		room.appendLogLocked("An intruder moved.")
+		room.moveIntruderLocked(enemy, targetPos)
 	}
 
 	room.decayNoiseLocked()
@@ -715,6 +714,72 @@ func (room *match) resolveRoundLocked() {
 		member.locked = nil
 	}
 	room.appendLogLocked(fmt.Sprintf("Round %d begins.", room.round))
+}
+
+func directionBetween(from, to game.Pos) (string, bool) {
+	switch {
+	case to.X == from.X && to.Y == from.Y+1:
+		return "north", true
+	case to.X == from.X && to.Y == from.Y-1:
+		return "south", true
+	case to.X == from.X+1 && to.Y == from.Y:
+		return "east", true
+	case to.X == from.X-1 && to.Y == from.Y:
+		return "west", true
+	default:
+		return "", false
+	}
+}
+
+func (room *match) moveIntruderLocked(enemy *game.Enemy, targetPos game.Pos) {
+	if enemy == nil {
+		return
+	}
+	step, ok := game.NextEnemyStep(&room.world, enemy.Position, targetPos, *enemy)
+	if !ok || step == enemy.Position {
+		return
+	}
+	direction, ok := directionBetween(enemy.Position, step)
+	if !ok {
+		return
+	}
+	wall, ok := room.world.WallAt(enemy.Position, direction)
+	if !ok {
+		return
+	}
+	if !wall.Passable() {
+		switch enemy.Type {
+		case game.EnemyEnderlin:
+			if wall.IsDoor() {
+				break
+			}
+			if !game.RollChance(game.EnemyPhaseChancePercent, room.rng) {
+				return
+			}
+		case game.EnemyMother:
+			if wall.IsDoor() && !wall.Broken {
+				if room.world.BreakBarrier(enemy.Position, direction) {
+					room.appendLogLocked("An intruder broke a door.")
+				}
+			}
+			return
+		case game.EnemyCyborg:
+			if wall.IsDoor() && !wall.Broken && enemy.HasUsableKeycard() {
+				if _, toggled := room.world.ToggleDoor(enemy.Position, direction); toggled {
+					enemy.KeycardUses--
+					if enemy.KeycardUses < 0 {
+						enemy.KeycardUses = 0
+					}
+					room.appendLogLocked("An intruder opened a door.")
+				}
+			}
+			return
+		default:
+			return
+		}
+	}
+	enemy.Position = step
+	room.appendLogLocked("An intruder moved.")
 }
 
 func (room *match) intruderTargetLocked(from game.Pos) (game.Pos, bool) {

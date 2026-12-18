@@ -36,7 +36,24 @@ function itemSummary(item: ItemInfo): string {
   return `${item.name}${meta}${description}`;
 }
 
-export function formatObservationForPrompt(obs: Observation, history: AgentHistoryEntry[]): string {
+export function intruderSummary(intruder: {
+  id: string;
+  type: string;
+  health: number;
+  position: { coordinate: string };
+  disguise_seat?: number;
+  has_keycard?: boolean;
+  keycard_uses?: number;
+}): string {
+  const disguise = intruder.disguise_seat ? ` disguised as P${intruder.disguise_seat}` : "";
+  const keycard =
+    intruder.has_keycard && intruder.keycard_uses
+      ? ` keycard ${intruder.keycard_uses} uses`
+      : "";
+  return `${intruder.id} (${intruder.type}${disguise}${keycard}, HP ${intruder.health}, at ${intruder.position.coordinate})`;
+}
+
+function formatObservationForPrompt(obs: Observation, history: AgentHistoryEntry[]): string {
   const lines: string[] = [];
   lines.push(`Round: ${obs.room.round}/${obs.room.max_rounds} | Status: ${obs.room.status}`);
   lines.push(
@@ -78,7 +95,7 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
   lines.push(
     lineOrNone(
       "  Intruders here",
-      room.intruders.map((intruder) => `${intruder.id} (HP ${intruder.health})`),
+      room.intruders.map(intruderSummary),
     ),
   );
 
@@ -96,9 +113,7 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
   lines.push(
     lineOrNone(
       "Visible intruders",
-      obs.visible_intruders.map(
-        (intruder) => `${intruder.id} at ${intruder.position.coordinate} HP ${intruder.health}`,
-      ),
+      obs.visible_intruders.map(intruderSummary),
     ),
   );
   lines.push(
@@ -150,7 +165,7 @@ export function formatObservationForPrompt(obs: Observation, history: AgentHisto
 const TURN_SYSTEM_PROMPT = `You are playing Rune, a multiplayer simultaneous-action hidden-role survival game.
 Each round every living player secretly locks exactly ONE action. Once all living players have locked, all locked actions resolve simultaneously in that round; the round counter advances to the next round afterward. All moves resolve simultaneously, so chasing a moving player can swap rooms or oscillate across rounds. Intruders act after crew actions, then noise decays. The game ends after round 20, when all crew are dead, or when the host finishes.
 You control only your own player. You know only your own hidden role/objective and the information shown in the observation; other players' roles are secret.
-Pursue your objective and keep your character alive. Use only an action_id from the "Legal actions you may lock now" list. Item effects, ammo/use counts, and door states are listed in the observation; area-of-effect items can hurt teammates too. Direct attacks may only target intruders: players cannot directly attack each other, and a kill-player objective completes only when the target is eliminated indirectly by intruders, hazards, or non-target-specific area effects. Only one living player can take a contested room item; check "Your last resolved action result" for failed pickups or other action outcomes. Intruders attack a living player in their room if present, otherwise move toward the highest-noise room or nearest living player; noise decays by one each round and only charted rooms reveal intruders and noise. The .38 revolver is a reloadable placeholder and cannot fire yet.
+Pursue your objective and keep your character alive. Use only an action_id from the "Legal actions you may lock now" list. Item effects, ammo/use counts, and door states are listed in the observation; area-of-effect items can hurt teammates too. Direct attacks may only target intruders: players cannot directly attack each other, and a kill-player objective completes only when the target is eliminated indirectly by intruders, hazards, or non-target-specific area effects. Only one living player can take a contested room item; check "Your last resolved action result" for failed pickups or other action outcomes. Intruders come in four types: basic, enderlin (passes closed doors and may phase through walls), mother (breaks closed doors instead of moving), and cyborg (disguised as a crew member on the map and may carry a keycard to open doors). Intruders attack a living player in their room if present, otherwise move toward the highest-noise room or nearest living player; noise decays by one each round and only charted rooms reveal intruders and noise. The .38 revolver is a reloadable placeholder and cannot fire yet.
 Prefer clear, direct play; explain any suspected bug in your final post-game report, not in your action.
 Respond with ONLY one JSON object (no markdown, no prose outside JSON):
 {"action_id":"<id from legal actions>","reason":"<short reason>"}`;

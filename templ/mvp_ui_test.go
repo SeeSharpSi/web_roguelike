@@ -565,6 +565,41 @@ func TestMapRendersVisibleIntrudersAndNoiseWithoutUnchartedLeaks(t *testing.T) {
 	}
 }
 
+func TestMapRendersCyborgAsDisguisedPlayerMarker(t *testing.T) {
+	m := twoByTwoMap()
+	position := game.Pos{X: 0, Y: 1}
+	m.Explored = map[game.Pos]*game.Room{position: m.Rooms[position]}
+	viewer := game.Player{Alive: true, Position: position}
+	intruders := []game.Enemy{{
+		ID:           "intruder-1",
+		Alive:        true,
+		Health:       35,
+		Type:         game.EnemyCyborg,
+		Position:     position,
+		DisguiseSeat: 2,
+	}}
+	var output bytes.Buffer
+	if err := templ.MapWithPlayersAndState(m, viewer, nil, intruders, nil).Render(context.Background(), &output); err != nil {
+		t.Fatalf("render map with cyborg: %v", err)
+	}
+	html := output.String()
+	for _, fragment := range []string{
+		`class="map-marker crew-marker"`,
+		`data-intruder-id="intruder-1"`,
+		`data-disguise-seat="2"`,
+		`>P2</span>`,
+	} {
+		if !strings.Contains(html, fragment) {
+			t.Errorf("cyborg marker missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{`intruder-marker`, `>!</span>`} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("cyborg marker leaked intruder styling %q", forbidden)
+		}
+	}
+}
+
 func TestHostResolvePendingControlVisibility(t *testing.T) {
 	position := game.Pos{X: 0, Y: 0}
 	world := mvpRoomWorld()

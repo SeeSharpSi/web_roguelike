@@ -564,9 +564,18 @@ func visibleIntruders(snapshot match.Snapshot) []hudIntruder {
 			continue
 		}
 		kind := "Intruder"
-		if intruder.Type == game.EnemyHuman {
+		switch intruder.Type {
+		case game.EnemyBasic:
+			kind = "Basic intruder"
+		case game.EnemyEnderlin:
+			kind = "Enderlin intruder"
+		case game.EnemyMother:
+			kind = "Mother intruder"
+		case game.EnemyCyborg:
+			kind = "Cyborg intruder"
+		case game.EnemyHuman:
 			kind = "Human intruder"
-		} else if intruder.Type == game.EnemyAlien {
+		case game.EnemyAlien:
 			kind = "Alien intruder"
 		}
 		intruders = append(intruders, hudIntruder{

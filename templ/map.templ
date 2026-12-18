@@ -272,9 +272,15 @@ templ MapWithState(m game.Map, p game.Player, players []MapPlayer, intruders []g
 											<span class="noise-badge" data-noise={ strconv.Itoa(noiseAmount) } aria-label={ fmt.Sprintf("Noise level %d at %s", noiseAmount, mapPlayerCoordinate(currentPos, m)) } title={ fmt.Sprintf("Noise level %d", noiseAmount) }>{ strconv.Itoa(noiseAmount) }</span>
 										}
 										for _, intruder := range mapIntrudersAtPosition(intruders, currentPos) {
-											<span class="intruder-marker" data-intruder-id={ intruder.ID } data-intruder-health={ strconv.Itoa(intruder.Health) } role="img" aria-label={ mapIntruderAccessibleLabel(intruder, m) } title={ fmt.Sprintf("Intruder %s · %d HP", intruder.ID, intruder.Health) }>
-												<span class="intruder-marker-label">!</span>
-											</span>
+											if intruder.Type == game.EnemyCyborg && intruder.DisguiseSeat > 0 {
+												<span class="map-marker crew-marker" data-intruder-id={ intruder.ID } data-intruder-health={ strconv.Itoa(intruder.Health) } data-disguise-seat={ strconv.Itoa(intruder.DisguiseSeat) } role="img" aria-label={ fmt.Sprintf("Player P%d, %d HP, at %s", intruder.DisguiseSeat, intruder.Health, mapPlayerCoordinate(currentPos, m)) } title={ fmt.Sprintf("P%d · %d HP", intruder.DisguiseSeat, intruder.Health) }>
+													<span class="map-marker-label">P{ strconv.Itoa(intruder.DisguiseSeat) }</span>
+												</span>
+											} else {
+												<span class="intruder-marker" data-intruder-id={ intruder.ID } data-intruder-health={ strconv.Itoa(intruder.Health) } role="img" aria-label={ mapIntruderAccessibleLabel(intruder, m) } title={ fmt.Sprintf("Intruder %s · %d HP", intruder.ID, intruder.Health) }>
+													<span class="intruder-marker-label">!</span>
+												</span>
+											}
 										}
 									}
 								</div>

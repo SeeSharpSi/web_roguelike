@@ -114,6 +114,56 @@ func TestNextStepTowardDeterministicTieBreaking(t *testing.T) {
 	}
 }
 
+func sealedPair(wallType WallType) *Map {
+	m := &Map{
+		Width:  2,
+		Length: 1,
+		Rooms: map[Pos]*Room{
+			{X: 0, Y: 0}: openRoom(),
+			{X: 1, Y: 0}: openRoom(),
+		},
+	}
+	wall := Wall{Type: wallType}
+	m.Rooms[Pos{X: 0, Y: 0}].EWall = wall
+	m.Rooms[Pos{X: 1, Y: 0}].WWall = wall
+	return m
+}
+
+func TestNextEnemyStepMovementRules(t *testing.T) {
+	from, target := Pos{X: 0, Y: 0}, Pos{X: 1, Y: 0}
+
+	closedDoor := sealedPair(WallDoor)
+	if next, ok := NextEnemyStep(closedDoor, from, target, NewEnemy("b", EnemyBasic, from)); ok || next != from {
+		t.Fatalf("basic through closed door = %+v, %v; want from, false", next, ok)
+	}
+	if next, ok := NextEnemyStep(closedDoor, from, target, NewEnemy("e", EnemyEnderlin, from)); !ok || next != target {
+		t.Fatalf("enderlin through closed door = %+v, %v; want target, true", next, ok)
+	}
+	if next, ok := NextEnemyStep(closedDoor, from, target, NewEnemy("m", EnemyMother, from)); !ok || next != target {
+		t.Fatalf("mother through closed door = %+v, %v; want target, true", next, ok)
+	}
+	cyborg := NewEnemy("c", EnemyCyborg, from)
+	cyborg.KeycardUses = 2
+	if next, ok := NextEnemyStep(closedDoor, from, target, cyborg); !ok || next != target {
+		t.Fatalf("keycard cyborg through closed door = %+v, %v; want target, true", next, ok)
+	}
+	cyborg.KeycardUses = 0
+	if next, ok := NextEnemyStep(closedDoor, from, target, cyborg); ok || next != from {
+		t.Fatalf("cyborg without keycard through closed door = %+v, %v; want from, false", next, ok)
+	}
+
+	wall := sealedPair(WallIndestructible)
+	if next, ok := NextEnemyStep(wall, from, target, NewEnemy("e", EnemyEnderlin, from)); !ok || next != target {
+		t.Fatalf("enderlin through wall = %+v, %v; want target, true", next, ok)
+	}
+	if next, ok := NextEnemyStep(wall, from, target, NewEnemy("m", EnemyMother, from)); ok || next != from {
+		t.Fatalf("mother through wall = %+v, %v; want from, false", next, ok)
+	}
+	if next, ok := NextEnemyStep(wall, from, target, cyborg); ok || next != from {
+		t.Fatalf("cyborg through wall = %+v, %v; want from, false", next, ok)
+	}
+}
+
 func TestNextStepTowardMissingRoomsNotTraversed(t *testing.T) {
 	m := &Map{
 		Width:  2,

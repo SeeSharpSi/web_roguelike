@@ -32,7 +32,13 @@ Items spawn at most one per room using weighted outcomes: empty rooms are most c
 
 Direct attacks may only target intruders; area-of-effect attacks (charges and grenades) are not target-specific, and bandage healing may target a living same-room teammate. Armed charges are exposed in snapshots and JSON observations with their position, side, damage, and explosion round.
 
-Placeholder intruders spawn in rooms farthest from the start. After crew actions resolve, an intruder attacks a living player in its room if present; otherwise it moves toward the highest-noise room, or toward the nearest living player when no noise remains. Noise decays by one each round; moving, attacking, charge explosions, clappers, and grenades add noise. Only charted rooms show intruders and noise values in snapshots and on the chart.
+Intruders spawn in rooms farthest from the start and use base stats (health rolled 30-40, strength 1.0, stamina 100). Types are:
+- `basic`: normal enemy with base stats.
+- `enderlin`: base stats; moves through closed doors and has a 25% chance to move through a wall when it attempts to do so.
+- `mother`: double base stats (health 60-80, strength 2.0, stamina 200); when it tries to move through a closed door, it stays put and breaks the door permanently.
+- `cyborg`: base stats; disguised as an existing crew seat on the map, never as the viewing player's own seat, and has a 25% chance to spawn with a keycard (2-5 uses). It opens closed doors instead of moving through them until the keycard runs out of uses and breaks. Cyborgs do not spawn in single-player games.
+
+After crew actions resolve, an intruder attacks a living player in its room if present; otherwise it moves toward the highest-noise room, or toward the nearest living player when no noise remains. Noise decays by one each round; moving, attacking, charge explosions, clappers, and grenades add noise. Only charted rooms show intruders and noise values in snapshots and on the chart.
 
 ## Routes
 
@@ -54,7 +60,7 @@ Placeholder intruders spawn in rooms farthest from the start. After crew actions
 
 ### JSON API
 
-The same backend also exposes viewer-specific JSON endpoints authenticated with the session cookie. They return the complete observation needed by clients or AI players, including `room`, `viewer`, `crew`, `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` with stable action IDs and request fields, `host_actions`, `armed_charges`, and revealed `results` only after `Finished`. The viewer includes `last_action_outcome` and `last_action_round` for its own most recently resolved action (including failed contested pickups), while other participants' outcomes stay private. Inventory and room item views include `name`, a rules/effect `description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity` fields; walls include `passable`, `door`, `destructible`, `open`, and `broken`. Hidden roles and progress for other players are never exposed before `Finished`.
+The same backend also exposes viewer-specific JSON endpoints authenticated with the session cookie. They return the complete observation needed by clients or AI players, including `room`, `viewer`, `crew`, `current_room`, `visible_intruders`, `visible_noise`, `legal_actions` with stable action IDs and request fields, `host_actions`, `armed_charges`, and revealed `results` only after `Finished`. The viewer includes `last_action_outcome` and `last_action_round` for its own most recently resolved action (including failed contested pickups), while other participants' outcomes stay private. Inventory and room item views include `name`, a rules/effect `description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity` fields; walls include `passable`, `door`, `destructible`, `open`, and `broken`. Visible intruder views include their `type`, viewer-specific cyborg `disguise_seat`, and `has_keycard`/`keycard_uses` while a keycard is active. Hidden roles and progress for other players are never exposed before `Finished`.
 
 - `POST /api/rooms` body `{"username":"..."}` -> `201` observation + session cookie.
 - `POST /api/rooms/join` body `{"code":"...","username":"..."}` -> `200` observation + session cookie.

@@ -417,7 +417,14 @@ func (room *match) snapshotLocked(viewer *participant) Snapshot {
 			continue
 		}
 		if _, explored := room.world.Explored[intruder.Position]; explored {
-			intruders = append(intruders, intruder)
+			view := intruder
+			if view.Type == game.EnemyCyborg {
+				view.DisguiseSeat = room.cyborgDisplaySeatLocked(intruder, viewer.Seat)
+			} else {
+				view.DisguiseSeat = 0
+			}
+			view.AlternateDisguiseSeat = 0
+			intruders = append(intruders, view)
 		}
 	}
 	var logCopy []string
@@ -447,6 +454,47 @@ func (room *match) snapshotLocked(viewer *participant) Snapshot {
 		ArmedCharges: armedCharges,
 		EndReason:    room.endReason,
 	}
+}
+
+// cyborgDisplaySeatLocked resolves the player seat a cyborg should look like
+// for viewerSeat. The chosen seat must belong to a current participant and must
+// never match the viewer's own seat.
+func (room *match) cyborgDisplaySeatLocked(enemy game.Enemy, viewerSeat int) int {
+	if enemy.Type != game.EnemyCyborg {
+		return 0
+	}
+	seatExists := func(seat int) bool {
+		for _, member := range room.players {
+			if member.Seat == seat {
+				return true
+			}
+		}
+		return false
+	}
+	baseSeat := enemy.DisguiseSeat
+	if !seatExists(baseSeat) {
+		baseSeat = 0
+		for _, member := range room.orderedParticipantsLocked() {
+			if member.Seat > 0 && (baseSeat == 0 || member.Seat < baseSeat) {
+				baseSeat = member.Seat
+			}
+		}
+	}
+	if baseSeat == 0 {
+		return 0
+	}
+	if viewerSeat != baseSeat {
+		return baseSeat
+	}
+	if alt := enemy.AlternateDisguiseSeat; alt != 0 && alt != baseSeat && seatExists(alt) {
+		return alt
+	}
+	for _, member := range room.orderedParticipantsLocked() {
+		if member.Seat != viewerSeat {
+			return member.Seat
+		}
+	}
+	return 0
 }
 
 func cloneMap(source game.Map) game.Map {

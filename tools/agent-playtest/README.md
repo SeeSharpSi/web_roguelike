@@ -114,7 +114,9 @@ and request fields), `host_actions`, `armed_charges`, and `results` only after
 for its own most recently resolved action; other participants' outcomes stay
 private. Inventory and room item views carry `name`, a rules/effect
 `description`, and applicable `count`, `uses`, `power`, `loaded`, and `capacity`
-fields. Walls carry `passable`, `door`, `destructible`, `open`, and `broken`;
+fields. Visible intruder views carry `type`, a viewer-specific `disguise_seat`
+for cyborgs, and `has_keycard`/`keycard_uses` while a cyborg keycard is active.
+Walls carry `passable`, `door`, `destructible`, `open`, and `broken`;
 closed doors block movement and throws. Prompts render item descriptions/counts,
 door state, the viewer's last action result, finished/lobby status wording, and
 the simultaneous-resolution and indirect kill-objective rules so agents can

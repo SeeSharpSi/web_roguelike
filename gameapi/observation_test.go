@@ -172,6 +172,35 @@ func TestBuildObservationViewerAndActions(t *testing.T) {
 	}
 }
 
+func TestBuildObservationExposesCyborgDisguiseAndKeycard(t *testing.T) {
+	snapshot := apiFixture()
+	cyborg := game.NewEnemy("intruder-1", game.EnemyCyborg, snapshot.Viewer.Player.Position)
+	cyborg.DisguiseSeat = 2
+	cyborg.KeycardUses = 3
+	snapshot.Intruders = []game.Enemy{cyborg}
+	observation := Build(snapshot)
+	if len(observation.VisibleIntruders) != 1 {
+		t.Fatalf("visible intruders = %+v", observation.VisibleIntruders)
+	}
+	intruder := observation.VisibleIntruders[0]
+	if intruder.Type != game.EnemyCyborg || intruder.DisguiseSeat != 2 || !intruder.HasKeycard || intruder.KeycardUses != 3 {
+		t.Fatalf("cyborg view = %+v", intruder)
+	}
+	if len(observation.CurrentRoom.Intruders) != 1 || observation.CurrentRoom.Intruders[0].DisguiseSeat != 2 {
+		t.Fatalf("current room intruders = %+v", observation.CurrentRoom.Intruders)
+	}
+	payload, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(payload)
+	for _, field := range []string{`"disguise_seat":2`, `"has_keycard":true`, `"keycard_uses":3`} {
+		if !strings.Contains(text, field) {
+			t.Errorf("observation JSON missing %s", field)
+		}
+	}
+}
+
 func TestBuildObservationFinishedRevealsResults(t *testing.T) {
 	snapshot := apiFixture()
 	snapshot.Status = match.Finished

@@ -46,6 +46,9 @@ export interface IntruderInfo {
   health: number;
   strength: number;
   position: Position;
+  disguise_seat?: number;
+  has_keycard?: boolean;
+  keycard_uses?: number;
 }
 
 export interface LegalActionRequest {
